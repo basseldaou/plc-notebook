@@ -1,0 +1,106 @@
+{
+  "title": "PLC Templates",
+  "description": "Structured Text templates in the notebook toolbar.",
+  "jupyter.lab.shortcuts": [
+    {
+      "command": "plc-notebook:open-templates",
+      "keys": [
+        "Alt T"
+      ],
+      "selector": ".plc-notebook-panel"
+    }
+  ],
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "templates": {
+      "title": "Templates",
+      "description": "${name} marks the name that is selected after inserting. & in the label marks the menu key.",
+      "type": "array",
+      "default": [
+        {
+          "id": "program",
+          "label": "&Program",
+          "name": "PLC_PRG",
+          "code": "PROGRAM ${name}\nVAR\n    // Input  AT %IX0.0 : BOOL;\n    // Output AT %QX0.0 : BOOL;\nEND_VAR\n\n// Code that runs in every cycle\n\nEND_PROGRAM"
+        },
+        {
+          "id": "function-block",
+          "label": "Function &block",
+          "name": "FB_New",
+          "code": "FUNCTION_BLOCK ${name}\nVAR_INPUT\n    Enable : BOOL;\nEND_VAR\nVAR_OUTPUT\n    Done : BOOL;\nEND_VAR\nVAR\n    // Keeps its value between calls\nEND_VAR\n\nDone := Enable;\n\nEND_FUNCTION_BLOCK"
+        },
+        {
+          "id": "function",
+          "label": "&Function",
+          "name": "F_New",
+          "code": "FUNCTION ${name} : REAL\nVAR_INPUT\n    Value : REAL;\nEND_VAR\n\n${name} := Value;\n\nEND_FUNCTION"
+        },
+        {
+          "id": "interface",
+          "label": "&Interface",
+          "name": "I_New",
+          "code": "INTERFACE ${name}\n    METHOD Start : BOOL\n    VAR_INPUT\n    END_VAR\n    END_METHOD\nEND_INTERFACE"
+        },
+        {
+          "id": "property",
+          "label": "Interface p&roperty",
+          "name": "Value",
+          "unitName": "I_New",
+          "code": "INTERFACE ${name}\n    PROPERTY Value : REAL\n        GET\n        END_GET\n        SET\n        END_SET\n    END_PROPERTY\nEND_INTERFACE",
+          "interfaceCode": "    PROPERTY ${name} : REAL\n        GET\n        END_GET\n        SET\n        END_SET\n    END_PROPERTY",
+          "blockCode": "PROPERTY ${name} : REAL\nGET\n    ${name} := 0.0;         // the value to return\nEND_GET\nSET\n    // ${name} holds the value that was written\nEND_SET\nEND_PROPERTY"
+        },
+        {
+          "id": "method",
+          "label": "Interface &method",
+          "name": "Execute",
+          "unitName": "I_New",
+          "code": "INTERFACE ${name}\n    METHOD Execute : BOOL\n    VAR_INPUT\n    END_VAR\n    END_METHOD\nEND_INTERFACE",
+          "interfaceCode": "    METHOD ${name} : BOOL\n    VAR_INPUT\n    END_VAR\n    END_METHOD",
+          "blockCode": "METHOD ${name} : BOOL\nVAR_INPUT\nEND_VAR\n\n${name} := TRUE;            // the value to return\n\nEND_METHOD"
+        }
+      ],
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "label",
+          "name",
+          "code"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "label": {
+            "type": "string",
+            "title": "Menu text"
+          },
+          "name": {
+            "type": "string",
+            "title": "Suggested name"
+          },
+          "code": {
+            "type": "string",
+            "title": "Code"
+          },
+          "unitName": {
+            "type": "string",
+            "title": "Suggested name when inserted on its own"
+          },
+          "interfaceCode": {
+            "type": "string",
+            "title": "Code inside an INTERFACE"
+          },
+          "blockCode": {
+            "type": "string",
+            "title": "Code inside a FUNCTION_BLOCK"
+          }
+        }
+      }
+    }
+  }
+}

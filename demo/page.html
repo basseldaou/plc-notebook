@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>plc-notebook demo: a virtual PLC in your browser</title>
+<meta name="description" content="Write IEC 61131-3 Structured Text, run it on a virtual PLC and operate it with a dashboard. No installation.">
+<link rel="icon" href="data:,">
+<style>
+/*CSS*/
+</style>
+</head>
+<body data-jp-theme-light="true">
+<header class="top">
+  <div>
+    <h1>A virtual PLC in your browser</h1>
+    <p>This is <a href="https://github.com/basseldaou/plc-notebook">plc-notebook</a> without Jupyter: write Structured Text, run it, watch every signal and operate the machine. Nothing to install.</p>
+  </div>
+  <button type="button" id="theme">Dark</button>
+</header>
+<nav id="tabs" aria-label="Example notebooks"></nav>
+<div class="bar">
+  <button type="button" id="all" class="primary" disabled>Run all</button>
+  <button type="button" id="restart" disabled>Start over</button>
+  <select id="template" aria-label="Insert a template (Alt+T)" title="Insert a Structured Text template (Alt+T)"><option value="">Template</option></select>
+  <span id="status" role="status">Loading the virtual PLC…</span>
+</div>
+<main id="books"></main>
+<footer>
+  <p>The page runs the same PLC, dashboard and signal viewer as the Jupyter version. Your code stays in this browser and is not saved. For simulation, training and testing only, not for controlling a machine.</p>
+  <p>Copyright (C) 2026 Bassel Daou. Licence: <a href="https://github.com/basseldaou/plc-notebook/blob/main/LICENSE">AGPL-3.0</a>, without any warranty. <a href="https://github.com/basseldaou/plc-notebook">Source code and installation</a>. Python in the browser by <a href="https://pyodide.org">Pyodide</a>.</p>
+</footer>
+<script type="application/json" id="data">/*DATA*/</script>
+<script>
+/*JS*/
+</script>
+</body>
+</html>

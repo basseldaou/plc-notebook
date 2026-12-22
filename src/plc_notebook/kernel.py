@@ -1,0 +1,214 @@
+"""Jupyter kernel "PLC (Structured Text)": cells hold ST and plain online commands."""
+import os
+import re
+import uuid
+from pathlib import Path
+
+from ipykernel.ipkernel import IPythonKernel
+from IPython.display import display
+
+from . import __version__
+from .engine import motion
+from .engine.library import BUILTINS, STD_FBS
+from .engine.parser import RESERVED
+from .client import Client
+from .layout import KINDS
+from .project import COMMANDS, CellError, Project, split_cell
+from .render import snapshot_text, status_html, table_html
+from .runtime import RuntimeFault
+
+_MOTION = {n for cls in motion.BLOCKS for n, _ in cls.SIG["inputs"] + cls.SIG["outputs"]}
+_MOTION |= set(motion.ENUMS).union(*motion.ENUMS.values())
+_WORDS = sorted(RESERVED | set(BUILTINS) | {s["text"] for s in STD_FBS.values()} | _MOTION | set(COMMANDS) |
+                {"CONFIGURATION", "END_CONFIGURATION", "RESOURCE", "END_RESOURCE", "ON", "TASK", "WITH", "INTERVAL",
+                 "PRIORITY", "GET", "SET", "TRUE", "FALSE", "BOOL", "INT", "DINT", "REAL", "LREAL", "TIME", "STRING", "WORD",
+                 "BYTE", "UINT", "UDINT", "END_DASHBOARD", "GROUP", "END_GROUP", "COLOR", "ENABLE", "UNIT", "DECIMALS",
+                 "SECONDS"} | set(KINDS))
+
+
+def _default_name(session):
+    name = re.sub(r"\W+", "_", Path(session).stem, flags=re.ASCII).strip("_") if session else "PLC"
+    return name if re.match(r"[A-Za-z_]", name) else f"PLC_{name}"
+
+
+class PlcKernel(IPythonKernel):
+    implementation = "plc_notebook"
+    implementation_version = __version__
+    banner = f"Virtual PLC {__version__}: IEC 61131-3 Structured Text"
+    # JupyterLab has no Structured Text highlighter; Pascal is the closest built-in one.
+    language_info = {"name": "structured-text", "version": "3", "mimetype": "text/x-pascal",
+                     "file_extension": ".st", "codemirror_mode": "pascal", "pygments_lexer": "delphi"}
+    help_links = []
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        session = os.environ.get("JPY_SESSION_NAME", "")
+        self.project = Project(_default_name(session))
+        self.client = Client(session or f"notebook {uuid.uuid4().hex[:8]}")
+        self.current = None                          # PLC that RUN, SHOW, ... act on
+        self.panels = {}                             # cell id -> open panels and viewers
+
+    # -- execution -------------------------------------------------------------------
+    async def do_execute(self, code, silent, store_history=True, user_expressions=None, allow_stdin=False, **kwargs):
+        count = self.shell.execution_count
+        reply = {"status": "ok", "execution_count": count, "payload": [], "user_expressions": {}}
+        if silent or not code.strip():
+            return reply
+        if store_history:
+            self.shell.execution_count += 1
+        cell_id = kwargs.get("cell_id")
+        if cell_id in self.panels:
+            for p in self.panels.pop(cell_id):
+                p.close()
+        try:
+            chunks, commands = split_cell(code)
+            self._declare(chunks, cell_id, f"In [{count}]")
+            self.stepped_from = None                 # PLC time at which this cell began to step
+            for cmd_group in _group_writes(commands):
+                self._command(cmd_group, cell_id)
+            names = {c.name for c in commands}
+            if names & {"RUN", "STOP", "STEP", "RESET"} and not names & {"SHOW", "CONNECT", "TRACE", "DASHBOARD"}:
+                info = self.client.call("read", name=self.current, paths=[])
+                self._print(f"{info['name']}: {info['state']}, {info['cycles']} cycles")
+        except (CellError, RuntimeFault) as e:
+            return self._error(reply, "PLC", str(e))
+        except Exception as e:
+            self.log.exception("Cell failed")
+            return self._error(reply, type(e).__name__, f"Internal error: {e}")
+        return reply
+
+    def _error(self, reply, name, text):
+        content = {"ename": name, "evalue": text, "traceback": [f"\x1b[31m{text}\x1b[0m"]}
+        self.send_response(self.iopub_socket, "error", content)
+        return dict(reply, status="error", **content)
+
+    def _print(self, text):
+        self.send_response(self.iopub_socket, "stream", {"name": "stdout", "text": text + "\n"})
+
+    def _declare(self, chunks, cell_id, label):
+        owned = cell_id is not None and any(c.cell_id == cell_id for c in self.project.chunks)
+        if not chunks and not owned:
+            return
+        moved = self.project.update(chunks, cell_id, label)
+        if moved:
+            self._print(f"Replaces the declaration from another cell: {', '.join(moved)}")
+        source, origins, cfg = self.project.build()
+        if not self.project.has_program():
+            self._print("OK. Waiting for a PROGRAM before a PLC can be started.")
+            return
+        info = self.client.call("download", name=cfg.name, source=source, origins=origins, cycle_ms=cfg.cycle_ms,
+                                program=cfg.program)
+        self.current = info["name"]
+        what = "loaded" if info["changed"] else "unchanged"
+        self._print(f"OK. PLC {info['name']} {what}: {info['state']}, program {info['program']}, "
+                    f"cycle {info['cycle_ms']} ms")
+
+    def _target(self):
+        if self.current is None:
+            raise RuntimeFault("Not connected to a PLC. Use CONNECT, or run a cell with a PROGRAM first")
+        return self.current
+
+    def _command(self, group, cell_id):
+        cmd = group[0]
+        if cmd.name == "WRITE":
+            self.client.call("write", name=self._target(), items=[c.args for c in group])
+        elif cmd.name == "CONNECT":
+            self._connect(cmd.args[0] if cmd.args else None, cell_id)
+        elif cmd.name == "TRACE":
+            self._trace(cmd.args, cell_id)
+        elif cmd.name == "DASHBOARD":
+            self._dashboard(cmd.args[0], cell_id)
+        elif cmd.name == "SHOW":
+            op = dict(op="read", paths=cmd.args) if cmd.args else dict(op="snapshot")
+            snap = self.client.call(name=self._target(), **op)
+            display({"text/plain": snapshot_text(snap),
+                     "text/html": status_html(snap) + table_html(snap["variables"])}, raw=True)
+        else:
+            args = {"count": cmd.args[0]} if cmd.name == "STEP" else {}
+            info = self.client.call("control", name=self._target(), action=cmd.name.lower(), **args)
+            if cmd.name != "STEP":
+                self.stepped_from = None
+            elif self.stepped_from is None:
+                self.stepped_from = info["time_ms"] - cmd.args[0] * info["cycle_ms"]
+            if info["fault"]:
+                f = info["fault"]
+                raise RuntimeFault(f"PLC {info['name']} is in FAULT, cycle {f['scan']}, {f['where']}: {f['message']}\n"
+                                   f"    {f['text']}")
+
+    def _connect(self, name, cell_id):
+        from .panel import Panel
+        if name is None:
+            name = self.current
+        if name is None:
+            plcs = self.client.call("list")
+            if not plcs:
+                raise RuntimeFault("There is no PLC yet. Run a cell with a PROGRAM here or in another notebook")
+            name = plcs[0]["name"]
+        self.current = self.client.call("snapshot", name=name)["name"]
+        panel = Panel(self.client, self.current)
+        display(panel.box)
+        panel.start()
+        self._keep(panel, cell_id)
+
+    def _trace(self, names, cell_id):
+        from .viewer import SignalViewer, default_signals
+        plc = self._target()
+        viewer = SignalViewer(self.client, plc, names or default_signals(self.client, plc),
+                              self.stepped_from or 0)
+        display(viewer)
+        viewer.start()
+        self._keep(viewer, cell_id)
+
+    def _dashboard(self, layout, cell_id):
+        from .dashboard import Dashboard
+        if layout.plc:
+            self.current = self.client.call("snapshot", name=layout.plc)["name"]
+        board = Dashboard(self.client, self._target(), layout)
+        display(board)
+        board.start()
+        self._keep(board, cell_id)
+
+    def _keep(self, widget, cell_id):
+        """Remember a live widget, so running its cell again or closing the kernel ends it."""
+        self.panels.setdefault(cell_id or uuid.uuid4().hex, []).append(widget)
+
+    # -- editor help -----------------------------------------------------------------
+    def do_complete(self, code, cursor_pos):
+        m = re.search(r"[A-Za-z_][\w.]*$", code[:cursor_pos])
+        start = m.group() if m else ""
+        names = set(re.findall(r"[A-Za-z_]\w*", code)) - {start}
+        for c in self.project.chunks:
+            names |= set(re.findall(r"[A-Za-z_]\w*", c.text))
+        if self.current:
+            try:
+                names |= {r["name"] for r in self.client.call("snapshot", name=self.current)["variables"]}
+            except RuntimeFault:
+                pass
+        have = {n.upper() for n in names}
+        names |= {w for w in _WORDS if w not in have}
+        hits = sorted((n for n in names if n.upper().startswith(start.upper())), key=str.upper) if start else []
+        return {"status": "ok", "matches": hits, "cursor_start": cursor_pos - len(start), "cursor_end": cursor_pos,
+                "metadata": {}}
+
+    def do_inspect(self, code, cursor_pos, detail_level=0, omit_sections=()):
+        return {"status": "ok", "found": False, "data": {}, "metadata": {}}
+
+    def do_is_complete(self, code):
+        return {"status": "complete"}
+
+    def do_shutdown(self, restart):
+        for p in [p for group in self.panels.values() for p in group]:
+            p.close()
+        self.client.close()
+        return super().do_shutdown(restart)
+
+
+def _group_writes(commands):
+    """Neighbouring writes take effect together, between the same two PLC cycles."""
+    groups = []
+    for c in commands:
+        if c.name == "WRITE" and groups and groups[-1][0].name == "WRITE":
+            groups[-1].append(c)
+        else:
+            groups.append([c])
+    return groups

@@ -1,0 +1,71 @@
+"""The demo page: up to date, and its notebooks run in the layer that replaces Jupyter."""
+import json
+import subprocess
+import sys
+import unittest
+
+import helpers
+
+sys.path.insert(0, str(helpers.ROOT / "demo"))
+import build  # noqa: E402
+
+RUN = """
+import asyncio, json, sys
+sys.path[:0] = [sys.argv[1], sys.argv[2]]
+import browser
+events = []
+browser.host = lambda text: events.append(json.loads(text))
+
+async def main():
+    report = {}
+    for book in json.load(sys.stdin):
+        order = book.get("order") or range(len(book["cells"]))
+        for i in order:
+            cell = book["cells"][i]
+            if cell["type"] == "code":
+                await browser.run_cell(book["name"], f"{book['name']}-{i}", cell["source"])
+        await asyncio.sleep(0.1)
+        report[book["name"]] = dict(errors=[e["text"] for e in events if e["kind"] == "text" and e["error"]],
+                                    html="".join(e["html"] for e in events if e["kind"] == "html"),
+                                    boards=[e["widget"]["id"] for e in events if e["kind"] == "widget" and
+                                            e["widget"].get("code") == "dashboard.js"],
+                                    messages=sum(e["kind"] == "message" for e in events))
+        events.clear()
+        if book["name"] == "motor":                 # operate the dashboard as the page does
+            board = report["motor"]["boards"][0]
+            for value in (True, False):
+                browser.receive(board, json.dumps(dict(type="write", element=0, value=value, id=1, view="v")))
+            await asyncio.sleep(0.4)
+            report["motor"]["running"] = browser.Client("t").call("read", name="MotorDemo", paths=["Motor"])["variables"]
+        events.clear()
+        if book["name"] != "01_conveyor":            # the next notebook connects to its PLC
+            browser.restart(book["name"])
+    report["left"] = [p["name"] for p in browser.Client("t").call("list")]
+    print(json.dumps(report))
+asyncio.run(main())
+"""
+
+
+class DemoPage(unittest.TestCase):
+    def test_page_is_up_to_date(self):
+        self.assertTrue(build.OUTPUT.read_text(encoding="utf-8") == build.build(), "run: python demo/build.py")
+
+    def test_all_notebooks_run(self):
+        books = build.notebooks()
+        p = subprocess.run([sys.executable, "-c", RUN, str(build.DEMO), helpers.SRC], input=json.dumps(books),
+                           capture_output=True, text=True, encoding="utf-8", timeout=60)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(p.stderr, "")
+        report = json.loads(p.stdout)
+        self.assertEqual(report.pop("left"), ["Line1"])
+        self.assertEqual(set(report), {b["name"] for b in books})
+        for name, r in report.items():
+            with self.subTest(name):
+                self.assertEqual(r["errors"], [])
+                self.assertTrue(r["messages"] or r["html"])
+        self.assertEqual(report["motor"]["running"][0]["value"], "TRUE")
+        self.assertIn("T#3s", report["01_conveyor"]["html"])
+
+
+if __name__ == "__main__":
+    unittest.main()

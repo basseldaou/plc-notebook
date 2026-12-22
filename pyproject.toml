@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "plc-notebook"
+description = "Virtual PLC for Jupyter: IEC 61131-3 Structured Text cells, no Python"
+license = "AGPL-3.0-only"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+dependencies = ["anywidget>=0.9", "ipykernel>=7", "ipywidgets>=8", "jupyter-client>=8", "jupyter-core>=5"]
+dynamic = ["version"]
+
+[project.urls]
+Source = "https://github.com/basseldaou/plc-notebook"
+
+[tool.setuptools.dynamic]
+version = { attr = "plc_notebook.__version__" }
+
+[tool.setuptools.package-data]
+plc_notebook = ["*.js", "*.css", "labextension/*", "labextension/schemas/*/*"]
+
+[tool.setuptools.packages.find]
+where = ["src"]

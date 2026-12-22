@@ -1,0 +1,136 @@
+import asyncio
+import json
+import unittest
+
+import helpers
+from plc_notebook.client import Client, stop_runtime
+from plc_notebook.dashboard import Dashboard
+from plc_notebook.project import CellError, split_cell
+from plc_notebook.runtime import RuntimeFault
+
+SOURCE = """PROGRAM PLC_PRG
+VAR
+    Start AT %IX0.0 : BOOL;
+    On : BOOL;
+    Speed : LREAL := 5.0;
+    count : INT;
+    edge : R_TRIG;
+    X1, X2 : AXIS_REF;
+    p1, p2 : MC_Power;
+END_VAR
+edge(CLK := Start);
+IF edge.Q THEN count := count + 1; END_IF
+p1(Axis := X1, Enable := On);
+p2(Axis := X2, Enable := On);
+END_PROGRAM
+"""
+
+
+def layout(body, head="DASHBOARD 'T'"):
+    return split_cell(f"{head}\n{body}\nEND_DASHBOARD")[1][0].args[0]
+
+
+class Language(unittest.TestCase):
+    def test_groups_options_and_neighbouring_commands(self):
+        chunks, commands = split_cell("RUN;\nDASHBOARD 'T' ON Line1\nLAMP : a.b[2];\nGROUP 'G'\n// comment\n"
+                                      "SLIDER 'S' : v (MIN := -5, MAX := 1.5, UNIT := '%', ENABLE := ok);\nEND_GROUP\n"
+                                      "END_DASHBOARD\nSTOP;")
+        self.assertEqual(([], ["RUN", "DASHBOARD", "STOP"]), (chunks, [c.name for c in commands]))
+        found = commands[1].args[0]
+        self.assertEqual((found.title, found.plc, [g["title"] for g in found.groups]), ("T", "Line1", ["", "G"]))
+        self.assertEqual((found.elements[0]["names"], found.elements[0]["text"]), (["a.b[2]"], "a.b[2]"))
+        self.assertEqual(found.elements[1]["options"], {"min": -5, "max": 1.5, "unit": "%", "enable": "ok"})
+
+    def test_mistakes_are_explained_with_their_line(self):
+        for body, text in (("LAMPE : a;", "Unexpected 'LAMPE'"),
+                           ("LAMP 'x';", "Expected ':'"),
+                           ("LAMP : a", "Expected ';'"),
+                           ("LAMP : a (UNIT := 'mm');", "has no option UNIT"),
+                           ("LAMP : a (COLOR := PINK);", "one of GREEN"),
+                           ("LAMP : a, b;", "one variable"),
+                           ("AXES : X;", "needs MIN"),
+                           ("SLIDER : a (MIN := 5, MAX := 5);", "MIN must be smaller"),
+                           ("GROUP 'a'\nLAMP : a;", "no END_GROUP"),
+                           ("", "is empty")):
+            with self.subTest(body), self.assertRaises(CellError) as e:
+                layout(body)
+            self.assertIn(text, str(e.exception))
+            self.assertRegex(str(e.exception), r"^line \d")
+        with self.assertRaisesRegex(CellError, "line 1: DASHBOARD has no END_DASHBOARD"):
+            split_cell("DASHBOARD 'T'\nLAMP : a;")
+
+
+class Operation(unittest.TestCase):
+    @classmethod
+    def tearDownClass(cls):
+        stop_runtime()
+
+    def setUp(self):
+        self.plc = self._testMethodName
+        self.client = Client("dashboard test")
+        self.addCleanup(self.client.close)
+        self.client.call("download", name=self.plc, source=SOURCE, origins=[], cycle_ms=10, program="PLC_PRG")
+
+    def value(self, name):
+        return self.client.call("values", name=self.plc, paths=[name])["rows"][0][1]
+
+    def operate(self, body, messages, seconds=0.3, leave=False):
+        """Open a dashboard, send what its view would send, and return (dashboard, messages to the view)."""
+        sent = []
+
+        async def main():
+            board = Dashboard(self.client, self.plc, layout(body))
+            board.send = sent.append
+            board.start()
+            for m in messages:
+                board._on_message(None, m, [])
+            await asyncio.sleep(seconds)
+            if leave:
+                self.assertTrue(self.value("Start"))
+            board.close()
+            return board
+        return asyncio.run(main()), sent
+
+    def test_values_and_axis_states_arrive(self):
+        board, sent = self.operate("SWITCH : On;\nSTATES : X1;\nAXES : X1, X2 (MIN := 0, MAX := 9);\nVALUE : speed;",
+                                   [dict(type="write", element=0, value=True, id=1, view="v")])
+        self.assertIn(dict(type="written", element=0, id=1, view="v"), sent)
+        data = [m for m in sent if m["type"] == "data"][-1]
+        json.dumps(data, allow_nan=False)
+        state = board.elements[1]["refs"][0][0]
+        self.assertEqual(data["values"][state], [1, "STANDSTILL (1)"])
+        self.assertEqual(data["values"][board.elements[3]["refs"][0]], [5.0, "5"])
+        self.assertGreater(len([m for m in sent if m["type"] == "data"]), 2)
+
+    def test_every_short_click_reaches_the_program(self):
+        clicks = [dict(type="write", element=0, value=v) for v in (True, False)]
+        self.operate("BUTTON : Start;", clicks)
+        self.assertEqual((self.value("count"), self.value("Start")), (1, False))
+
+    def test_closing_releases_a_pressed_button(self):
+        self.operate("BUTTON : Start;", [dict(type="write", element=0, value=True)], leave=True)
+        self.assertFalse(self.value("Start"))
+
+    def test_input_is_checked_and_displays_cannot_write(self):
+        _, sent = self.operate("INPUT : Speed;\nVALUE : count;",
+                               [dict(type="write", element=0, value="7.5", id=1), dict(type="write", element=0, value="abc", id=2),
+                                dict(type="write", element=1, value="99", id=3)])
+        self.assertEqual((self.value("Speed"), self.value("count")), (7.5, 0))
+        self.assertTrue(any(m["type"] == "error" and "abc" in m["text"] for m in sent))
+
+    def test_wrong_variables_are_reported_before_display(self):
+        for body, text in (("LAMP : Speed;", "line 2: Speed must be of type BOOL, but it is LREAL"),
+                           ("LAMP : Nope;", "line 2: No variable 'Nope'"),
+                           ("STATES : p1;", "of type AXIS_REF, but it is MC_POWER"),
+                           ("TREND : On;", "a number"),
+                           ("VALUE : X1;", "a single value"),
+                           ("BUTTON : On (ENABLE := count);", "count must be of type BOOL")):
+            with self.subTest(body), self.assertRaises(RuntimeFault) as e:
+                async def build():
+                    Dashboard(self.client, self.plc, layout(body))
+                asyncio.run(build())
+            self.assertIn(text, str(e.exception))
+
+
+if __name__ == "__main__":
+    unittest.main()

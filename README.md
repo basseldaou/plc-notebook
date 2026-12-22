@@ -1,0 +1,268 @@
+# plc-notebook
+
+A virtual PLC inside Jupyter. Cells contain IEC 61131-3 Structured Text, with no Python and no `%%` magics.
+Several notebooks can connect to the same PLC.
+
+**For simulation, training and testing only.** Do not use it to control a real machine.
+
+**[Try it in your browser](https://basseldaou.github.io/plc-notebook/)**, without Jupyter and without installing anything.
+The demo is the single file [docs/index.html](docs/index.html). You can also download it and open it with a double click. It
+needs an internet connection to load Python for the browser.
+
+## Install
+
+Run this in the folder that contains `pyproject.toml`:
+
+```
+python -m pip install -e .
+python -m plc_notebook install
+```
+
+Restart JupyterLab and reload its browser page, then choose the kernel **PLC (Structured Text)**.
+Start with `notebooks/01_conveyor.ipynb`, then open `notebooks/02_operator.ipynb` next to it.
+
+To remove it: `python -m plc_notebook uninstall`, then `python -m pip uninstall plc-notebook`.
+
+## What a cell can contain
+
+**Declarations:** `PROGRAM`, `FUNCTION_BLOCK`, `FUNCTION`, `INTERFACE`, `TYPE` (enumerations), `VAR_GLOBAL`, `CONFIGURATION`.
+All cells of a notebook together form one PLC project. Running a changed cell rebuilds and reloads the PLC with
+initial values. Running an unchanged cell leaves the PLC alone.
+
+**Online commands:**
+
+| Command | Effect |
+|---|---|
+| `CONNECT Line1;` | Connect to a PLC and open its live panel. Without a name: this notebook's PLC |
+| `RUN;` `STOP;` | Start or stop the cyclic task |
+| `RESET;` | Initial values, then STOP |
+| `STEP 10;` | Run exactly 10 cycles (in STOP) |
+| `StartBtn := TRUE;` | Write a value. Neighbouring writes take effect in the same cycle |
+| `TRACE Motor, delay.ET;` | Open the signal viewer. Without names: the inputs and outputs |
+| `SHOW Motor, delay.ET;` | Print current values. Without names: all variables |
+
+## Live panel
+
+`CONNECT` opens a panel with all variables.
+
+- **BOOL:** click the checkbox to switch between TRUE and FALSE. This works while the PLC runs and while it is stopped.
+- **Other types:** enter the variable and the value in the row above the table, then press **Write**.
+- Outputs of function blocks and constants are read only, so their checkbox is grey.
+- If the program itself assigns a variable in every cycle, your change is overwritten at once and the box jumps back.
+  Change the inputs of the program instead.
+
+## Dashboard
+
+A `DASHBOARD` cell describes an operator interface. Run the cell to open it. Example: `notebooks/08_motion_dashboard.ipynb`.
+New to this? Follow the step-by-step guide [Create a dashboard](docs/create-a-dashboard.md).
+
+```
+DASHBOARD 'Conveyor'
+  GROUP 'Operation'
+    BUTTON 'Start'    : StartBtn (COLOR := GREEN, ENABLE := Ready);
+    LAMP   'Running'  : Motor;
+    INPUT  'Velocity' : Speed (MIN := 0, MAX := 400, UNIT := 'mm/s');
+  END_GROUP
+END_DASHBOARD
+```
+
+Every element has the form `ELEMENT 'Text' : Variable (options);`
+
+| Element | Variable | Shows or does | Options |
+|---|---|---|---|
+| `BUTTON` | `BOOL` | TRUE while pressed | `COLOR`, `ENABLE` |
+| `SWITCH` | `BOOL` | Switches between TRUE and FALSE | `ENABLE` |
+| `LAMP` | `BOOL` | Lights up at TRUE | `COLOR` |
+| `VALUE` | any single value | The present value | `UNIT`, `DECIMALS` |
+| `INPUT` | any single value | Field to enter a value, Enter writes it | `MIN`, `MAX`, `UNIT`, `ENABLE` |
+| `SLIDER` | number | Writes while it is moved | `MIN`, `MAX` (both needed), `UNIT`, `ENABLE` |
+| `AXES` | 1 to 4 `AXIS_REF` | Moving axes on one scale. A beam joins neighbours while one of them is in `SynchronizedMotion` | `MIN`, `MAX` (both needed), `UNIT` |
+| `STATES` | `AXIS_REF` | PLCopen state diagram with the present state, the last change and the axis error | |
+| `TREND` | 1 to 3 numbers | Lines over the last seconds | `SECONDS` (10), `MIN`, `MAX`, `UNIT` |
+
+- `GROUP 'Title'` ... `END_GROUP` puts elements in one box.
+- `COLOR` is `GREEN`, `RED`, `YELLOW`, `BLUE` or `GRAY`.
+- `ENABLE` names a `BOOL` variable. While it is FALSE, the element is grey. This only helps the operator: the program must
+  check the condition itself.
+- `DASHBOARD 'Title' ON Line1` connects to the PLC of another notebook.
+- A pressed button is released when you let go, leave the browser window or close the dashboard.
+- Values arrive about 20 times per second. For every single cycle use `TRACE`.
+- A stop button here is not an emergency stop.
+
+## Templates
+
+Press **Alt+T**, or click **Template** in the notebook toolbar. Then choose with the arrow keys and Enter, or press the
+underlined letter:
+
+| Keys | Template |
+|---|---|
+| Alt+T, P | Program |
+| Alt+T, B | Function block |
+| Alt+T, F | Function |
+| Alt+T, I | Interface |
+| Alt+T, R | Interface property |
+| Alt+T, M | Interface method |
+
+- A template goes into the current cell if it is empty, otherwise into a new cell below.
+- A property or method goes into the interface or function block that contains the cursor. In a function block it comes
+  with a body. Anywhere else it comes with a new interface around it.
+- The name is selected everywhere it occurs, so typing renames it. A name already used in the notebook gets a number.
+- To change the templates or the keys: *Settings > Settings Editor > PLC Templates* or *Keyboard Shortcuts*.
+
+The menu appears only in notebooks with the PLC kernel, and only in JupyterLab.
+
+## Interfaces, properties and methods
+
+`notebooks/03_interfaces.ipynb` shows a complete example.
+
+- A `FUNCTION_BLOCK` can implement one or more interfaces: `FUNCTION_BLOCK FB_A IMPLEMENTS I_A, I_B`. Missing or different
+  members are reported when you run the cell.
+- Write methods and properties inside the function block, before or after its code.
+- `PUBLIC`, `PRIVATE`, `PROTECTED` and `INTERNAL` are accepted. `INTERNAL` works like `PUBLIC`.
+- An interface variable must refer to a block before you use it, otherwise the PLC goes into FAULT. Test with
+  `drive <> 0`.
+- The panel and the signal viewer show variables, not properties. Copy a property to a variable to see it.
+
+## Motion control
+
+Function blocks after [PLCopen Motion Control](https://www.plcopen.org/standards/motion-control/), Part 1 version 2.0,
+with a simulated axis. The block, input and output names are those of the standard. Examples:
+
+| Notebook | Shows |
+|---|---|
+| `notebooks/04_motion_single_axis.ipynb` | Power, homing, positioning, velocity, jerk limit, halt, stop, axis error |
+| `notebooks/05_motion_blending.ipynb` | Buffered and blended moves, override |
+| `notebooks/06_motion_gear_and_cam.ipynb` | Electronic gear and cam on a rotary master axis |
+| `notebooks/07_motion_pick_and_place.ipynb` | A step sequence with `CASE` that repeats by itself |
+| `notebooks/08_motion_dashboard.ipynb` | Two synchronized axes, operated from a dashboard |
+
+**Blocks:** `MC_Power`, `MC_Reset`, `MC_Home`, `MC_Stop`, `MC_Halt`, `MC_MoveAbsolute`, `MC_MoveRelative`,
+`MC_MoveAdditive`, `MC_MoveVelocity`, `MC_SetPosition`, `MC_SetOverride`, `MC_ReadStatus`, `MC_ReadActualPosition`,
+`MC_ReadActualVelocity`, `MC_ReadAxisError`, `MC_GearIn`, `MC_GearOut`, `MC_CamTableSelect`, `MC_CamIn`, `MC_CamOut`.
+
+**The axis** is a variable of type `AXIS_REF`. Pass it in every call. The standard leaves its contents to the supplier. Here:
+
+| Member | Meaning |
+|---|---|
+| `Modulo` | Length of one turn for a rotary axis, for example 360.0. 0 = linear axis |
+| `MaxVelocity`, `MaxAcceleration` | Limits, 1000 u/s and 10000 u/s² at first |
+| `SoftLimitEnable`, `SoftLimitNegative`, `SoftLimitPositive` | Software limits |
+| `HomingVelocity`, `SimHomePosition` | Homing velocity, and where the simulated reference switch is |
+| `SimLag` | Time constant with which the actual values follow the set values |
+| `SimFault` | TRUE simulates a drive fault |
+| `ActualPosition`, `ActualVelocity`, `CommandedPosition`, `CommandedVelocity`, `CommandedAcceleration` | To read, `SHOW` and `TRACE` |
+| `State` | State of the standard's state machine, for example `MC_AXIS_STATE.Standstill` |
+| `Homed`, `AxisErrorID`, `ErrorText` | Reference known, axis error, last error in words |
+
+Set it up with a call: `X(Modulo := 360.0, MaxVelocity := 500.0);`
+
+**Cam tables** have the type `MC_CAM_REF`: `cam(Master := masterPoints, Slave := slavePoints);` with two arrays of `LREAL`.
+Between two points the slave starts and ends at rest. With `Linear := TRUE` it moves in a straight line.
+
+**ErrorID** (chosen by us, the standard leaves the numbers open):
+
+| ErrorID | Meaning |
+|---|---|
+| 1 | Axis is not powered: call MC_Power with Enable = TRUE |
+| 2 | Axis is in ErrorStop: use MC_Reset |
+| 3 | Command is not allowed in this axis state |
+| 10 | Velocity is 0 or above MaxVelocity |
+| 11 | Acceleration, Deceleration or Jerk is negative or above MaxAcceleration |
+| 12 | Position is outside the modulo range |
+| 13 | Target is outside the software limits |
+| 14 | Input value is not valid |
+| 20 | Axis is not synchronized with a master |
+| 21 | Master and slave are the same axis |
+| 22 | Cam table needs 2 or more points with rising Master values, or CamTableID is not valid |
+| 23 | Slave is not at the start position of the cam: use mcRampIn or mcRelative |
+| 30 | Drive fault (SimFault) |
+| 31 | Software limit |
+| 32 | Slave would have to exceed MaxVelocity |
+| 33 | Command ended because the axis went to ErrorStop |
+
+**Differences from the standard**
+
+- Values are `LREAL` instead of `REAL`.
+- Not available: `ContinuousUpdate`, `EnablePositive`/`EnableNegative`, `ExecutionMode`, `AccFactor`/`JerkFactor`,
+  `MasterStartDistance`/`MasterSyncPosition`. Using one is reported when you run the cell.
+- Not available from Part 1: superimposed and continuous moves, torque and profile blocks, `MC_GearInPos`, phasing,
+  `MC_CombineAxes`, touch probe, digital cam switch, parameters, digital I/O, and reading torque, motion state or
+  axis info.
+- Parts 4 (coordinated motion), 5 (homing procedures) and 6 (fluid power) are not covered.
+- `Acceleration` or `Deceleration` 0 uses `MaxAcceleration`. `Jerk` 0 means no jerk limit.
+- If the PLC stops, the axes freeze. A real drive would brake.
+- This library is not certified by PLCopen.
+
+## Signal viewer
+
+`TRACE` draws a timing diagram over PLC time. The runtime records every variable in every cycle, so even a pulse of one
+cycle is visible, also when it happened before you opened the viewer.
+
+- **Live / Paused:** follow the newest cycle, or stop to look around. Drag the diagram to move in time.
+- **After a test with `STEP`:** if the PLC is stopped, the diagram opens paused. It shows the cycles stepped in the same
+  cell, or everything if the cell has no `STEP`. It stays there when later cells run. Press **Paused** to go live again.
+- **Zoom:** choose the visible time, use + and −, or turn the mouse wheel with Ctrl or Shift held.
+- **Read values:** point at the diagram. The names on the left show every signal's value at that moment.
+- **Measure:** click two points. The cursor catches signal changes near the pointer. A third click clears the marks.
+- **Keyboard:** arrow keys move by one cycle, with Shift to the next change. Enter sets a mark, Escape clears.
+- **Signals:** add or remove them in the viewer. Array elements such as `buf[2]` are recorded from the moment you add them.
+- **Save CSV:** saves the visible time range, one row per change. TIME values are in ms.
+
+The last 20,000 changes per signal are kept (at least 200 s in a 10 ms task). `RESET` or loading a changed program starts
+a new recording. The diagram needs a running kernel: a notebook you reopen later shows it again after you run the cell.
+
+## Configuration
+
+```
+CONFIGURATION Line1
+  RESOURCE CPU ON VirtualPLC
+    TASK Fast (INTERVAL := T#10ms, PRIORITY := 1);
+    PROGRAM Main WITH Fast : PLC_PRG;
+  END_RESOURCE
+END_CONFIGURATION
+```
+
+Without a `CONFIGURATION`, the PLC is named after the notebook file and runs every 10 ms.
+
+## Behaviour
+
+- Each cycle reads inputs, runs the program, then writes outputs. A written input reaches the program in the next cycle.
+- A newly loaded PLC starts by itself. If you stopped it, it stays stopped when you reload the program.
+- A run-time error (array bounds, division by zero, endless loop) puts the PLC in FAULT and resets its outputs. The
+  message names the cell and line. Use `RESET`, or run a corrected program.
+- If a cycle comes too late, it is counted as missed. Timers still follow real time.
+- PLCs live in a background process, so they keep running when a kernel restarts. It exits 10 minutes after the last
+  notebook disconnects. `python -m plc_notebook stop` ends it at once, with all PLCs.
+- Two open notebooks cannot load different programs under the same PLC name.
+
+## Limits
+
+- Soft real time: for simulation and testing, not for controlling a real machine.
+- One task and one program per PLC. `PRIORITY` is read but has no effect yet.
+- Not supported: `STRUCT`, multi-dimensional arrays, pointers, inheritance (`EXTENDS`), `THIS` and `SUPER`, ladder and function block diagrams.
+- JupyterLab colours the code with its Pascal highlighter, so some ST keywords stay plain.
+
+## Tests
+
+```
+cd tests
+python -m unittest
+```
+
+The tests use their own runtime and do not touch your PLCs.
+After a change to the package, the notebooks or `demo/`, build the demo page again with `python demo/build.py`.
+To run your own `.st` programs in the tests as well, set `PLC_NOTEBOOK_ST_FILES` to their folder.
+
+## Licence and notices
+
+Copyright (C) 2026 Bassel Daou
+
+Licensed under the [GNU Affero General Public License, version 3](LICENSE) (AGPL-3.0-only), without any warranty.
+If you distribute this software, or let others use a modified version over a network, you must offer them its source
+code under the same licence.
+
+Concept and direction by the project owner; code written with Claude, an AI assistant by Anthropic.
+
+This is an independent project. It is not affiliated with, certified by or endorsed by PLCopen, CODESYS, Beckhoff or
+Siemens. These names are trademarks of their owners and only describe the standards and systems referred to. The motion
+control blocks follow the names and behaviour of the PLCopen specification, but have not been certified.

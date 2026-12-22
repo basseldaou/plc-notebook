@@ -1,0 +1,7 @@
+.plct { border-collapse: collapse; line-height: 1.5; color: var(--jp-content-font-color1, #191919); }
+.plct th { text-align: left; padding: 2px 16px 2px 0; }
+.plct td { text-align: left; padding: 1px 16px 1px 0; font-family: monospace; }
+.plct label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.plct label:has(input:disabled) { cursor: default; }
+.plct input { width: 15px; height: 15px; margin: 0; cursor: inherit; }
+.plct .on { font-weight: 600; }

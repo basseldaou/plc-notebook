@@ -1,0 +1,183 @@
+"""The DASHBOARD language: which elements an operator interface has, and how a cell describes them."""
+from dataclasses import dataclass, field
+
+from .engine import STError
+
+_COLORS = ("GREEN", "RED", "YELLOW", "BLUE", "GRAY")
+_SCALE = {"MIN": "number", "MAX": "number", "UNIT": "text"}
+_COMMON = {"ENABLE": "variable"}
+
+
+@dataclass(frozen=True)
+class Kind:
+    example: str
+    options: dict
+    needs: str                                       # what the variables have to be
+    most: int = 1                                    # number of variables
+
+
+KINDS = {
+    "BUTTON": Kind("BUTTON 'Start' : StartBtn;", {"COLOR": "color", **_COMMON}, "BOOL"),
+    "SWITCH": Kind("SWITCH 'Power' : PowerOn;", _COMMON, "BOOL"),
+    "LAMP": Kind("LAMP 'Ready' : Ready (COLOR := GREEN);", {"COLOR": "color"}, "BOOL"),
+    "VALUE": Kind("VALUE 'Position' : X.ActualPosition (UNIT := 'mm');", {"UNIT": "text", "DECIMALS": "number"}, "value"),
+    "INPUT": Kind("INPUT 'Velocity' : Speed (MIN := 0, MAX := 500);", {**_SCALE, **_COMMON}, "value"),
+    "SLIDER": Kind("SLIDER 'Override' : Percent (MIN := 0, MAX := 100);", {**_SCALE, **_COMMON}, "number"),
+    "AXES": Kind("AXES 'Machine' : X1, X2 (MIN := 0, MAX := 500);", _SCALE, "AXIS_REF", 4),
+    "STATES": Kind("STATES 'Master' : X1;", {}, "AXIS_REF"),
+    "TREND": Kind("TREND 'Velocity' : X1.ActualVelocity, X2.ActualVelocity (SECONDS := 10);",
+                  {**_SCALE, "SECONDS": "number"}, "number", 3),
+}
+_REQUIRED = {"SLIDER": ("MIN", "MAX"), "AXES": ("MIN", "MAX")}
+MEMBERS = {
+    "AXES": ("ActualPosition", "State", "SoftLimitEnable", "SoftLimitNegative", "SoftLimitPositive"),
+    "STATES": ("State", "AxisErrorID", "ErrorText"),
+}
+
+
+@dataclass
+class Layout:
+    title: str
+    plc: str | None
+    groups: list = field(default_factory=list)       # [{"title", "elements": [element, ...]}]
+
+    @property
+    def elements(self):
+        return [e for g in self.groups for e in g["elements"]]
+
+
+class _Reader:
+    def __init__(self, toks, i):
+        self.toks, self.i = toks, i
+
+    @property
+    def t(self):
+        return self.toks[self.i]
+
+    def next(self):
+        self.i += 1
+        return self.toks[self.i - 1]
+
+    def take(self, text):
+        if self.t.u == text and self.t.kind in ("op", "id"):
+            return self.next()
+        return None
+
+    def expect(self, text, hint=""):
+        return self.take(text) or self.fail(f"Expected '{text}'{hint}")
+
+    def fail(self, message, tok=None):
+        tok = tok or self.t
+        raise STError(message, tok.line, tok.col)
+
+    def text(self):
+        return self.next().val if self.t.kind == "str" else ""
+
+    def variable(self):
+        """X1.ActualPosition or buffer[2]"""
+        if self.t.kind != "id":
+            self.fail("Expected a variable name")
+        path = self.next().text
+        while True:
+            if self.take("."):
+                if self.t.kind != "id":
+                    self.fail("Expected a name after '.'")
+                path += "." + self.next().text
+            elif self.take("["):
+                minus = "-" if self.take("-") else ""
+                if self.t.kind != "int":
+                    self.fail("Expected a number as array index")
+                path += f"[{minus}{self.next().val}]"
+                self.expect("]")
+            else:
+                return path
+
+    def option(self, name, kind):
+        if kind == "text":
+            return self.next().val if self.t.kind == "str" else self.fail(f"{name} needs a text, for example 'mm'")
+        if kind == "variable":
+            return self.variable()
+        if kind == "color":
+            if self.t.u not in _COLORS:
+                self.fail(f"{name} is one of {', '.join(_COLORS)}")
+            return self.next().u.lower()
+        sign = -1 if self.take("-") else 1
+        if self.t.kind not in ("int", "real"):
+            self.fail(f"{name} needs a number")
+        return sign * self.next().val
+
+
+def parse_dashboard(toks, i):
+    """toks[i] is DASHBOARD -> (Layout, index after END_DASHBOARD)"""
+    r = _Reader(toks, i)
+    start = r.next()
+    layout = Layout(r.text(), None)
+    if r.take("ON"):
+        if r.t.kind != "id":
+            r.fail("ON needs the name of a PLC, for example DASHBOARD 'Line' ON Line1")
+        layout.plc = r.next().text
+    group = None                                     # the open GROUP
+    while not r.take("END_DASHBOARD"):
+        t = r.t
+        if t.kind == "eof":
+            r.fail("DASHBOARD has no END_DASHBOARD", start)
+        elif r.take(";"):
+            continue
+        elif r.take("GROUP"):
+            if group:
+                r.fail("The GROUP before has no END_GROUP", t)
+            group = {"title": r.text(), "elements": []}
+            layout.groups.append(group)
+        elif r.take("END_GROUP"):
+            if not group:
+                r.fail("END_GROUP without GROUP", t)
+            group = None
+        elif t.kind == "id" and t.u in KINDS:
+            if group:
+                group["elements"].append(_element(r))
+            else:                                    # elements outside a GROUP share an untitled one
+                if not layout.groups or not layout.groups[-1].get("loose"):
+                    layout.groups.append({"title": "", "elements": [], "loose": True})
+                layout.groups[-1]["elements"].append(_element(r))
+        else:
+            r.fail(f"Unexpected '{t.text}'. A DASHBOARD holds GROUP, {', '.join(KINDS)}")
+    if group:
+        r.fail("GROUP has no END_GROUP", toks[r.i - 1])
+    if not layout.elements:
+        r.fail("The DASHBOARD is empty", start)
+    return layout, r.i
+
+
+def _element(r):
+    word = r.next()
+    kind = KINDS[word.u]
+    e = {"kind": word.u, "line": word.line, "text": r.text(), "options": {}}
+    r.expect(":", f" and a variable, for example {kind.example}")
+    e["names"] = [r.variable()]
+    while r.take(","):
+        e["names"].append(r.variable())
+    if len(e["names"]) > kind.most:
+        r.fail(f"{word.u} takes {'one variable' if kind.most == 1 else f'at most {kind.most} variables'}", word)
+    if r.take("("):
+        while True:
+            name = r.next()
+            if name.u not in kind.options:
+                r.fail(f"{word.u} has no option {name.text}. Options: {', '.join(kind.options) or 'none'}", name)
+            r.expect(":=")
+            e["options"][name.u.lower()] = r.option(name.u, kind.options[name.u])
+            if not r.take(","):
+                break
+        r.expect(")")
+    r.expect(";")
+    o = e["options"]
+    for name in _REQUIRED.get(word.u, ()):
+        if name.lower() not in o:
+            r.fail(f"{word.u} needs {name}, for example {kind.example}", word)
+    if "min" in o and "max" in o and o["min"] >= o["max"]:
+        r.fail("MIN must be smaller than MAX", word)
+    if o.get("seconds", 1) <= 0:
+        r.fail("SECONDS must be greater than 0", word)
+    if not 0 <= o.get("decimals", 0) <= 9 or o.get("decimals", 0) % 1:
+        r.fail("DECIMALS is a whole number from 0 to 9", word)
+    e["text"] = e["text"] or ("" if word.u in ("AXES", "TREND") else e["names"][0])
+    return e

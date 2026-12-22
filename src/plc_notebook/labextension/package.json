@@ -1,0 +1,14 @@
+{
+  "name": "plc-notebook",
+  "version": "0.3.0",
+  "description": "Structured Text templates for JupyterLab",
+  "license": "AGPL-3.0-only",
+  "jupyterlab": {
+    "extension": true,
+    "schemaDir": "schemas",
+    "_build": {
+      "load": "static/remoteEntry.js",
+      "extension": "./extension"
+    }
+  }
+}

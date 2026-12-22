@@ -1,0 +1,507 @@
+"""Data types, arithmetic helpers, built-in functions and standard function blocks."""
+import math
+import struct
+
+# ════════════════════════════════════════════════════════════════════════════
+#  Runtime library: IEC data types, arithmetic helpers, built-in functions,
+#  and the standard function blocks (TON, TOF, TP, CTU, CTD, CTUD, R_TRIG, ...)
+# ════════════════════════════════════════════════════════════════════════════
+class PLCFault(Exception):
+    """A runtime exception that stops the PLC (like a CODESYS exception / watchdog)."""
+
+
+PRIM_INT = {"SINT": (-2**7, 2**7 - 1), "INT": (-2**15, 2**15 - 1), "DINT": (-2**31, 2**31 - 1),
+            "LINT": (-2**63, 2**63 - 1), "USINT": (0, 2**8 - 1), "UINT": (0, 2**16 - 1),
+            "UDINT": (0, 2**32 - 1), "ULINT": (0, 2**64 - 1), "BYTE": (0, 2**8 - 1),
+            "WORD": (0, 2**16 - 1), "DWORD": (0, 2**32 - 1), "LWORD": (0, 2**64 - 1)}
+PRIM_ALL = set(PRIM_INT) | {"BOOL", "REAL", "LREAL", "TIME", "LTIME", "STRING"}
+
+
+class RT:
+    """Run-time state shared by every object of one virtual PLC."""
+    def __init__(self, max_loops=2_000_000):
+        self.now = 0              # simulated time since power-on [ms]
+        self.scan_count = 0
+        self.io = {}              # process image:  '%IX0.0' -> value
+        self.loops = 0
+        self.max_loops = max_loops
+        self.axes, self.cams, self.motion_time = [], [], 0      # see motion.py
+
+    def wd(self):                 # called inside WHILE / REPEAT: poor-man's watchdog
+        self.loops += 1
+        if self.loops > self.max_loops:
+            raise PLCFault(f"Watchdog: more than {self.max_loops:,} loop iterations in one scan (endless loop?)")
+
+
+class Globals:
+    """Holder object for VAR_GLOBAL."""
+
+
+# ── scalar helpers ──────────────────────────────────────────────────────────
+_pk32 = struct.Struct("f")
+
+
+def _f32(x):
+    """Round to IEEE-754 single precision (what a PLC REAL really is)."""
+    try:
+        return _pk32.unpack(_pk32.pack(x))[0]
+    except OverflowError:
+        return math.inf if x > 0 else -math.inf
+
+
+def _round(x):
+    """REAL -> integer, round half away from zero."""
+    if x != x or x in (math.inf, -math.inf):
+        return 0
+    return int(math.floor(abs(x) + 0.5)) * (1 if x >= 0 else -1)
+
+
+def _make_int_cv(lo, hi):
+    span = hi - lo + 1
+    def cv(x):
+        if x.__class__ is not int:
+            x = _round(x) if isinstance(x, float) else int(x)
+        if lo <= x <= hi:
+            return x
+        return (x - lo) % span + lo            # two's-complement wrap-around
+    return cv
+
+
+for _n, (_lo, _hi) in PRIM_INT.items():
+    globals()[f"_cv_{_n}"] = _make_int_cv(_lo, _hi)
+
+
+def _cv_TIME(x):
+    return _round(x) if isinstance(x, float) else int(x)
+
+
+def _idiv(a, b):
+    if b == 0:
+        raise PLCFault("Division by zero")
+    q = abs(a) // abs(b)
+    return q if (a < 0) == (b < 0) else -q
+
+
+def _fdiv(a, b):
+    try:
+        return a / b
+    except ZeroDivisionError:                 # REAL / 0 -> +-INF / NaN, no exception
+        return math.nan if a == 0 or a != a else math.copysign(math.inf, a) * math.copysign(1, b)
+
+
+def _div(a, b):
+    if isinstance(a, float) or isinstance(b, float):
+        return _fdiv(a, b)
+    return _idiv(a, b)
+
+
+def _mod(a, b):
+    return 0 if b == 0 else a - b * _idiv(a, b)
+
+
+def _pow(a, b):
+    try:
+        return math.pow(a, b)
+    except OverflowError:
+        return math.inf
+    except (ValueError, ZeroDivisionError):
+        return math.nan
+
+
+def _and(a, b): return (a and b) if isinstance(a, bool) and isinstance(b, bool) else (a & b)
+def _or(a, b):  return (a or b) if isinstance(a, bool) and isinstance(b, bool) else (a | b)
+def _xor(a, b): return (a != b) if isinstance(a, bool) and isinstance(b, bool) else (a ^ b)
+def _not(a):    return (not a) if isinstance(a, bool) else ~a
+
+
+def _range(a, b, s=1):
+    if s == 0:
+        raise PLCFault("FOR loop with BY 0")
+    a, b, s = int(a), int(b), int(s)
+    return range(a, b + 1, s) if s > 0 else range(a, b - 1, s)
+
+
+class PLCArray:
+    """ARRAY[lo..hi] OF T with run-time bounds checking."""
+    __slots__ = ("lo", "hi", "a", "et")
+
+    def __init__(self, lo, hi, items, et, dflt):
+        self.lo, self.hi, self.et = lo, hi, et
+        n = hi - lo + 1
+        items = list(items)[:n]
+        self.a = items + [dflt() for _ in range(n - len(items))]
+
+    def __getitem__(self, i):
+        if i < self.lo or i > self.hi:
+            raise PLCFault(f"Array index {i} out of range [{self.lo}..{self.hi}]")
+        return self.a[i - self.lo]
+
+    def __setitem__(self, i, v):
+        if i < self.lo or i > self.hi:
+            raise PLCFault(f"Array index {i} out of range [{self.lo}..{self.hi}]")
+        self.a[i - self.lo] = v
+
+    def __len__(self):
+        return len(self.a)
+
+    def __iter__(self):
+        return iter(self.a)
+
+    def copy(self):
+        c = PLCArray.__new__(PLCArray)
+        c.lo, c.hi, c.et, c.a = self.lo, self.hi, self.et, list(self.a)
+        return c
+
+
+# ── formatting ──────────────────────────────────────────────────────────────
+def fmt_time(ms):
+    ms = int(ms)
+    if ms == 0:
+        return "T#0ms"
+    sign, ms = ("-" if ms < 0 else ""), abs(ms)
+    parts = []
+    for unit, size in (("d", 86_400_000), ("h", 3_600_000), ("m", 60_000), ("s", 1000), ("ms", 1)):
+        q, ms = divmod(ms, size)
+        if q:
+            parts.append(f"{q}{unit}")
+    return "T#" + sign + "".join(parts)
+
+
+def fmt_value(v, ts="", enums=None):
+    """Format a value the way an online-monitor would show it."""
+    if ts.startswith("ITF:"):
+        return f"<{type(v).__name__[3:]}>" if v is not None else "<not assigned>"
+    if ts == "BOOL" or isinstance(v, bool):
+        return "TRUE" if v else "FALSE"
+    if ts in ("TIME", "LTIME"):
+        return fmt_time(v)
+    if ts == "REAL":
+        return f"{v:.7g}"
+    if ts == "LREAL" or isinstance(v, float):
+        return f"{v:.15g}"
+    if ts.startswith("ENUM:"):
+        name = (enums or {}).get(ts[5:], {}).get(v)
+        return f"{name} ({v})" if name else str(v)
+    if isinstance(v, str):
+        return repr(v)
+    if isinstance(v, PLCArray):
+        return "[" + ", ".join(fmt_value(x, v.et, enums) for x in v.a) + "]"
+    if isinstance(v, _FB):
+        return f"<{type(v).__name__.removeprefix('FB_')}>"
+    return str(v)
+
+
+# ── type conversion  (X_TO_Y, TO_Y) ─────────────────────────────────────────
+def _conv(src, tgt, x):
+    if tgt in PRIM_INT:
+        if isinstance(x, str):
+            try: x = float(x.strip())
+            except ValueError: x = 0
+        return globals()[f"_cv_{tgt}"](x)
+    if tgt in ("REAL", "LREAL"):
+        if isinstance(x, str):
+            try: x = float(x.strip())
+            except ValueError: x = 0.0
+        return _f32(float(x)) if tgt == "REAL" else float(x)
+    if tgt == "BOOL":
+        return x.strip().upper() in ("TRUE", "1") if isinstance(x, str) else bool(x)
+    if tgt in ("TIME", "LTIME"):
+        return _cv_TIME(x)
+    if tgt == "STRING":
+        if isinstance(x, bool):
+            return "TRUE" if x else "FALSE"
+        if src in ("TIME", "LTIME"):
+            return fmt_time(x)
+        if isinstance(x, float):
+            return f"{x:.7g}" if src == "REAL" else f"{x:.15g}"
+        return str(x)
+    raise PLCFault(f"Unsupported conversion {src}_TO_{tgt}")
+
+
+# ── built-in functions (_bf_NAME) ───────────────────────────────────────────
+def _bf_ABS(x): return abs(x)
+def _bf_SQRT(x): return math.sqrt(x) if x >= 0 else math.nan
+def _bf_LN(x): return math.log(x) if x > 0 else (-math.inf if x == 0 else math.nan)
+def _bf_LOG(x): return math.log10(x) if x > 0 else (-math.inf if x == 0 else math.nan)
+def _bf_EXP(x):
+    try: return math.exp(x)
+    except OverflowError: return math.inf
+def _bf_SIN(x): return math.sin(x)
+def _bf_COS(x): return math.cos(x)
+def _bf_TAN(x): return math.tan(x)
+def _bf_ASIN(x): return math.asin(x) if -1 <= x <= 1 else math.nan
+def _bf_ACOS(x): return math.acos(x) if -1 <= x <= 1 else math.nan
+def _bf_ATAN(x): return math.atan(x)
+def _bf_ATAN2(y, x): return math.atan2(y, x)
+def _bf_EXPT(a, b): return _pow(a, b)
+def _bf_MIN(*a): return min(a)
+def _bf_MAX(*a): return max(a)
+def _bf_LIMIT(mn, x, mx): return mn if x < mn else (mx if x > mx else x)
+def _bf_SEL(g, a, b): return b if g else a
+def _bf_MUX(k, *a):
+    if not 0 <= k < len(a):
+        raise PLCFault(f"MUX selector {k} out of range")
+    return a[k]
+def _bf_TRUNC(x): return int(x) if x == x and abs(x) != math.inf else 0
+def _bf_FLOOR(x): return math.floor(x)
+def _bf_CEIL(x): return math.ceil(x)
+def _bf_SHL(x, n): return x << n
+def _bf_SHR(x, n): return x >> n
+def _bf_LEN(s): return len(s)
+def _bf_CONCAT(a, b): return a + b
+def _bf_LEFT(s, n): return s[:max(n, 0)]
+def _bf_RIGHT(s, n): return s[len(s) - n:] if n > 0 else ""
+def _bf_MID(s, n, p): return s[max(p, 1) - 1: max(p, 1) - 1 + max(n, 0)]
+def _bf_FIND(s1, s2): return s1.find(s2) + 1
+
+
+# name -> kind of result: 'real' | 'int' | 'str' | 'time' | 'promote' (numeric promotion of args) | 'same'
+BUILTINS = {"ABS": "same", "SQRT": "real", "LN": "real", "LOG": "real", "EXP": "real", "SIN": "real",
+            "COS": "real", "TAN": "real", "ASIN": "real", "ACOS": "real", "ATAN": "real", "ATAN2": "real",
+            "EXPT": "real", "MIN": "promote", "MAX": "promote", "LIMIT": "promote", "SEL": "promote1",
+            "MUX": "promote1", "TRUNC": "int", "FLOOR": "int", "CEIL": "int", "SHL": "same", "SHR": "same",
+            "LEN": "int", "CONCAT": "str", "LEFT": "str", "RIGHT": "str", "MID": "str", "FIND": "int",
+            "TIME": "time"}
+
+
+# ════════════════════════════════════════════════════════════════════════════
+#  Standard function blocks
+# ════════════════════════════════════════════════════════════════════════════
+STD_FBS = {
+    "TON":    dict(inputs=[("IN", "BOOL"), ("PT", "TIME")], outputs=[("Q", "BOOL"), ("ET", "TIME")]),
+    "TOF":    dict(inputs=[("IN", "BOOL"), ("PT", "TIME")], outputs=[("Q", "BOOL"), ("ET", "TIME")]),
+    "TP":     dict(inputs=[("IN", "BOOL"), ("PT", "TIME")], outputs=[("Q", "BOOL"), ("ET", "TIME")]),
+    "CTU":    dict(inputs=[("CU", "BOOL"), ("RESET", "BOOL"), ("PV", "INT")], outputs=[("Q", "BOOL"), ("CV", "INT")]),
+    "CTD":    dict(inputs=[("CD", "BOOL"), ("LOAD", "BOOL"), ("PV", "INT")], outputs=[("Q", "BOOL"), ("CV", "INT")]),
+    "CTUD":   dict(inputs=[("CU", "BOOL"), ("CD", "BOOL"), ("RESET", "BOOL"), ("LOAD", "BOOL"), ("PV", "INT")],
+                   outputs=[("QU", "BOOL"), ("QD", "BOOL"), ("CV", "INT")]),
+    "R_TRIG": dict(inputs=[("CLK", "BOOL")], outputs=[("Q", "BOOL")]),
+    "F_TRIG": dict(inputs=[("CLK", "BOOL")], outputs=[("Q", "BOOL")]),
+    "RS":     dict(inputs=[("SET", "BOOL"), ("RESET1", "BOOL")], outputs=[("Q1", "BOOL")]),
+    "SR":     dict(inputs=[("SET1", "BOOL"), ("RESET", "BOOL")], outputs=[("Q1", "BOOL")]),
+    "BLINK":  dict(inputs=[("ENABLE", "BOOL"), ("TIMELOW", "TIME"), ("TIMEHIGH", "TIME")], outputs=[("OUT", "BOOL")]),
+}
+
+
+def pyname(u):
+    return "v_" + u.lower()
+
+
+def _itf(obj, name):
+    """The block behind an interface variable, before a member is used."""
+    if obj is None:
+        raise PLCFault(f"Interface '{name}' is not assigned to a function block")
+    return obj
+
+
+class _FB:
+    """Base class of every function block and program instance."""
+    _inputs, _outputs, _types, _names = (), (), {}, {}
+
+    def call(self, *args, **kw):
+        for n, v in zip(self._inputs, args):
+            setattr(self, n, v)
+        for k, v in kw.items():
+            setattr(self, k, v)
+        self._body()
+
+    def _body(self):
+        pass
+
+
+class FB_TON(_FB):
+    def __init__(self, rt):
+        self._rt = rt; self.v_in = False; self.v_pt = 0; self.v_q = False; self.v_et = 0
+        self._t0 = 0; self._prev = False
+
+    def _body(self):
+        now = self._rt.now
+        if self.v_in:
+            if not self._prev:
+                self._t0 = now
+            et = now - self._t0
+            self.v_q = et >= self.v_pt
+            self.v_et = min(et, self.v_pt)
+        else:
+            self.v_q, self.v_et = False, 0
+        self._prev = self.v_in
+
+
+class FB_TOF(_FB):
+    def __init__(self, rt):
+        self._rt = rt; self.v_in = False; self.v_pt = 0; self.v_q = False; self.v_et = 0
+        self._t0 = 0; self._prev = False; self._run = False
+
+    def _body(self):
+        now = self._rt.now
+        if self.v_in:
+            self.v_q, self.v_et, self._run = True, 0, False
+        else:
+            if self._prev:                       # falling edge starts the off-delay
+                self._t0, self._run = now, True
+            if self._run:
+                et = now - self._t0
+                if et >= self.v_pt:
+                    self.v_q, self.v_et, self._run = False, self.v_pt, False
+                else:
+                    self.v_q, self.v_et = True, et
+        self._prev = self.v_in
+
+
+class FB_TP(_FB):
+    def __init__(self, rt):
+        self._rt = rt; self.v_in = False; self.v_pt = 0; self.v_q = False; self.v_et = 0
+        self._t0 = 0; self._prev = False; self._run = False
+
+    def _body(self):
+        now = self._rt.now
+        if self._run:
+            et = now - self._t0
+            if et >= self.v_pt:
+                self._run, self.v_q, self.v_et = False, False, self.v_pt
+            else:
+                self.v_et = et
+        elif self.v_in and not self._prev:
+            self._run, self._t0, self.v_q, self.v_et = True, now, True, 0
+        elif not self.v_in:
+            self.v_et = 0
+        self._prev = self.v_in
+
+
+class FB_CTU(_FB):
+    def __init__(self, rt):
+        self._rt = rt; self.v_cu = False; self.v_reset = False; self.v_pv = 0; self.v_q = False; self.v_cv = 0
+        self._prev = False
+
+    def _body(self):
+        if self.v_reset:
+            self.v_cv = 0
+        elif self.v_cu and not self._prev and self.v_cv < 32767:
+            self.v_cv += 1
+        self._prev = self.v_cu
+        self.v_q = self.v_cv >= self.v_pv
+
+
+class FB_CTD(_FB):
+    def __init__(self, rt):
+        self._rt = rt; self.v_cd = False; self.v_load = False; self.v_pv = 0; self.v_q = False; self.v_cv = 0
+        self._prev = False
+
+    def _body(self):
+        if self.v_load:
+            self.v_cv = self.v_pv
+        elif self.v_cd and not self._prev and self.v_cv > -32768:
+            self.v_cv -= 1
+        self._prev = self.v_cd
+        self.v_q = self.v_cv <= 0
+
+
+class FB_CTUD(_FB):
+    def __init__(self, rt):
+        self._rt = rt; self.v_cu = self.v_cd = self.v_reset = self.v_load = False; self.v_pv = 0
+        self.v_qu = self.v_qd = False; self.v_cv = 0; self._pu = self._pd = False
+
+    def _body(self):
+        if self.v_reset:
+            self.v_cv = 0
+        elif self.v_load:
+            self.v_cv = self.v_pv
+        else:
+            if self.v_cu and not self._pu and self.v_cv < 32767:
+                self.v_cv += 1
+            elif self.v_cd and not self._pd and self.v_cv > -32768:
+                self.v_cv -= 1
+        self._pu, self._pd = self.v_cu, self.v_cd
+        self.v_qu, self.v_qd = self.v_cv >= self.v_pv, self.v_cv <= 0
+
+
+class FB_R_TRIG(_FB):
+    def __init__(self, rt):
+        self._rt = rt; self.v_clk = False; self.v_q = False; self._prev = False
+
+    def _body(self):
+        self.v_q = self.v_clk and not self._prev
+        self._prev = self.v_clk
+
+
+class FB_F_TRIG(_FB):
+    def __init__(self, rt):
+        self._rt = rt; self.v_clk = False; self.v_q = False; self._prev = False
+
+    def _body(self):
+        self.v_q = (not self.v_clk) and self._prev
+        self._prev = self.v_clk
+
+
+class FB_RS(_FB):                                    # reset dominant
+    def __init__(self, rt):
+        self._rt = rt; self.v_set = False; self.v_reset1 = False; self.v_q1 = False
+
+    def _body(self):
+        self.v_q1 = (not self.v_reset1) and (self.v_set or self.v_q1)
+
+
+class FB_SR(_FB):                                    # set dominant
+    def __init__(self, rt):
+        self._rt = rt; self.v_set1 = False; self.v_reset = False; self.v_q1 = False
+
+    def _body(self):
+        self.v_q1 = self.v_set1 or ((not self.v_reset) and self.v_q1)
+
+
+class FB_BLINK(_FB):                                 # CODESYS Util.BLINK
+    def __init__(self, rt):
+        self._rt = rt; self.v_enable = False; self.v_timelow = 0; self.v_timehigh = 0; self.v_out = False
+        self._t0 = 0; self._prev = False
+
+    def _body(self):
+        now, period = self._rt.now, self.v_timelow + self.v_timehigh
+        if self.v_enable and period > 0:
+            if not self._prev:
+                self._t0 = now
+            self.v_out = (now - self._t0) % period >= self.v_timelow
+        else:
+            self.v_out = False
+        self._prev = self.v_enable
+
+
+FB_CLASSES = {}                         # class name in the generated code -> class
+
+
+def type_string(t):
+    """Type name in a signature -> type string of the monitor."""
+    if t in PRIM_ALL:
+        return t
+    return "ARRAY" if t == "LREALS" else f"FB:{t}" if t in STD_FBS else f"ENUM:{t}"
+
+
+def register(name, sig, cls):
+    """Make a function block written in Python known to the compiler and to the generated code."""
+    STD_FBS[name.upper()] = dict(sig, text=name)
+    FB_CLASSES[f"FB_{name.upper()}"] = cls
+    both = sig["inputs"] + sig["outputs"]
+    cls._inputs = tuple(pyname(n) for n, _ in sig["inputs"])
+    cls._outputs = tuple(pyname(n) for n, _ in sig["outputs"])
+    cls._types = {pyname(n): type_string(t) for n, t in both}
+    cls._names = {pyname(n): n for n, _ in both}
+
+
+for _name, _sig in list(STD_FBS.items()):
+    register(_name, _sig, globals()[f"FB_{_name}"])
+
+
+def runtime_namespace(rt):
+    """Names visible to generated code, bound to one RT instance."""
+    g = globals()
+    ns = {k: v for k, v in g.items()
+          if k.startswith(("_cv_", "_bf_", "FB_")) or k in
+          ("_FB", "PLCArray", "PLCFault", "_f32", "_round", "_idiv", "_fdiv", "_div", "_mod", "_pow",
+           "_and", "_or", "_xor", "_not", "_range", "_conv", "_itf", "math")}
+    ns.update(FB_CLASSES)
+    ns["_rt"] = rt
+    ns["_wd"] = rt.wd
+    ns["_bf_TIME"] = lambda: rt.now
+    ns["_G"] = Globals()
+    ns["_progs"] = {}
+    return ns
+
