@@ -1,13 +1,43 @@
 "use strict";
-const PYODIDE = "https://cdn.jsdelivr.net/pyodide/v0.29.4/full/";
-const PYODIDE_HASH = "sha384-wkkA2EvfjhI/Ka1xso+9XYjVf5am63bStLbKX4X5gkFcHcfY5QLUMsFf7AsnoXCU";
 const data = JSON.parse(document.getElementById("data").textContent);
 const $ = id => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
 const books = new Map();                 // name -> {data, node, tab, cells}
 const models = new Map();                // widget id -> Model
 const modules = {};                      // widget file -> its module
-let plc = null, open = null, active = null, busy = Promise.resolve(), nextCell = 0;
+let open = null, active = null, busy = Promise.resolve(), nextCell = 0;
+
+/** The virtual PLC. It runs in a worker, beside the page. */
+const plc = {
+  ready: false, calls: new Map(), count: 0,
+  worker: new Worker(URL.createObjectURL(new Blob([data.worker], { type: "text/javascript" }))),
+  load(library, file) {
+    if (!library && location.protocol === "file:") { status("Open plc-notebook-demo.html instead: that page contains everything it needs.", true); return; }
+    this.worker.postMessage({ op: "start", library, url: new URL(file, location.href).href });
+  },
+  run(notebook, cell, code) {
+    return new Promise((ok, fail) => {
+      const id = ++this.count;
+      this.calls.set(id, { ok, fail });
+      this.worker.postMessage({ op: "run", id, notebook, cell, code });
+    });
+  },
+  send(widget, content) { this.worker.postMessage({ op: "receive", widget, content: JSON.stringify(content) }); },
+  restart(notebook) { this.worker.postMessage({ op: "restart", notebook }); }
+};
+plc.worker.onmessage = ({ data: m }) => {
+  if (typeof m === "string") onPython(m);
+  else if (m.stage) status(m.stage);
+  else if (m.ready) { plc.ready = true; ready(); }
+  else if (m.id) {
+    const call = plc.calls.get(m.id);
+    plc.calls.delete(m.id);
+    if ("failed" in m) call.fail(new Error(m.failed)); else call.ok(JSON.parse(m.result));
+  } else if (m.op === "start") {
+    console.error(m.failed);
+    status(`The virtual PLC could not be loaded: ${m.failed}. The page needs an internet connection; reload it to try again.`, true);
+  } else console.error(m.failed);
+};
 
 function status(text, bad = false) { $("status").textContent = text; $("status").classList.toggle("bad", bad); }
 
@@ -21,7 +51,7 @@ const inline = s => esc(s).split(/(`[^`]*`)/).map(p => p.startsWith("`") ? `<cod
 function markdown(source) {
   return source.split(/\n\s*\n/).map(block => {
     const lines = block.trim().split("\n"), h = /^(#{1,3}) (.*)/.exec(lines[0]);
-    if (h) return `<h${h[1].length}>${inline(h[2])}</h${h[1].length}>` + (lines[1] ? markdown(lines.slice(1).join("\n")) : "");
+    if (h) return `<h${h[1].length + 1}>${inline(h[2])}</h${h[1].length + 1}>` + (lines[1] ? markdown(lines.slice(1).join("\n")) : "");
     if (lines[0].startsWith("|")) {
       const row = (l, t) => "<tr>" + l.replace(/^\||\|$/g, "").split("|").map(c => `<${t}>${inline(c.trim())}</${t}>`).join("") + "</tr>";
       return `<table>${row(lines[0], "th")}${lines.slice(2).map(l => row(l, "td")).join("")}</table>`;
@@ -49,7 +79,7 @@ function codeCell(book, source) {
   const pre = el("pre", { ariaHidden: "true" }), area = el("textarea", { value: source, spellcheck: false, ariaLabel: "Structured Text", autocapitalize: "off" });
   area.setAttribute("autocomplete", "off");
   const count = el("span", { className: "count", textContent: "[ ]" }), out = el("div", { className: "out" });
-  const button = el("button", { type: "button", className: "run-cell", textContent: "Run", title: "Shift+Enter", disabled: !plc });
+  const button = el("button", { type: "button", className: "run-cell", textContent: "Run", title: "Shift+Enter", disabled: !plc.ready });
   const cell = { id: `cell-${++nextCell}`, book, area, count, out, button, source, views: [],
     node: el("section", { className: "cell" }, el("div", { className: "head" }, button, count), el("div", { className: "code" }, pre, area), out) };
   const paint = () => { pre.innerHTML = highlight(area.value) + "\n"; };
@@ -67,7 +97,7 @@ function fillBook(book) {
   book.node.replaceChildren(...book.data.cells.map(c => {
     if (c.type !== "code") { book.cells.push(null); return el("div", { className: "text", innerHTML: markdown(c.source) }); }
     const cell = codeCell(book, c.source);
-    if (c.outputFirst) cell.node.prepend(cell.out);
+    if (c.outputFirst) { cell.outputFirst = true; cell.node.prepend(cell.out); }
     book.cells.push(cell);
     return cell.node;
   }));
@@ -75,6 +105,7 @@ function fillBook(book) {
 
 function show(name) {
   open = books.get(name);
+  if (!open.cells) fillBook(open);
   active = null;
   for (const b of books.values()) {
     b.node.hidden = b !== open;
@@ -84,11 +115,11 @@ function show(name) {
 
 function run(cell) {
   busy = busy.then(async () => {
-    if (!plc || !cell.node.isConnected) return false;
+    if (!plc.ready || !cell.node.isConnected) return false;
     cell.count.textContent = "[*]";
-    cell.out.replaceChildren();
+    if (!cell.picture) cell.out.replaceChildren();
     try {
-      const r = JSON.parse(await plc.run_cell(cell.book.data.name, cell.id, cell.area.value));
+      const r = await plc.run(cell.book.data.name, cell.id, cell.area.value);
       cell.count.textContent = `[${r.count}]`;
       return r.ok;
     } catch (e) {
@@ -116,7 +147,7 @@ class Model {
   on(event, f) { (this.handlers[event] ??= []).push(f); }
   off(event, f) { this.handlers[event] = (this.handlers[event] ?? []).filter(x => x !== f); }
   emit(event, ...args) { for (const f of [...this.handlers[event] ?? []]) f(...args); }
-  send(content) { plc.receive(this.id, JSON.stringify(content)); }
+  send(content) { plc.send(this.id, content); }
 }
 
 function control(d, model) {
@@ -154,13 +185,49 @@ async function view(d) {
   }
   if (d.view !== "anywidget") return model.node = control(d, model);
   const node = model.node = el("div");
-  modules[d.code] ??= import(URL.createObjectURL(new Blob([data.widgets[d.code]], { type: "text/javascript" })));
-  const module = await modules[d.code];
+  const module = await moduleOf(d.code);
   if (models.has(d.id)) requestAnimationFrame(() => { if (models.has(d.id)) model.cleanup = module.default.render({ model, el: node }); });
   return node;
 }
 
-const cellOf = m => books.get(m.notebook)?.cells.find(c => c?.id === m.cell) ?? extra.get(m.cell);
+const moduleOf = file => modules[file] ??= import(URL.createObjectURL(new Blob([data.widgets[file]], { type: "text/javascript" })));
+
+// -- first picture: the dashboard is there at once, and what is pressed on it is carried out as soon as the PLC runs --
+async function drawFirstPicture() {
+  const { widget, data: message } = data.first, handlers = [], node = el("div");
+  const cell = books.get(data.notebooks[0].name).cells.find(c => c?.outputFirst);
+  cell.picture = { node, actions: [] };
+  const module = await moduleOf(widget.code);
+  if (!cell.picture) return;
+  cell.out.append(node);
+  cell.picture.cleanup = module.default.render({ el: node, model: { get: n => widget.values[n], on: (_, f) => handlers.push(f), off() {},
+    send(content) {
+      if (content.type !== "write") return;
+      cell.picture.actions.push(content);
+      status("The virtual PLC is still loading. It will do this as soon as it runs.");
+    } } });
+  for (const f of handlers) f(message);
+  Object.assign(node.querySelector(".plcd-badge"), { textContent: "STARTING", className: "plcd-badge" });
+}
+
+/** The live dashboard replaces the first picture when it has its first values. */
+async function takeOver(cell, d) {
+  const { node: old, actions, cleanup } = cell.picture;
+  cell.picture = null;
+  const node = await view(d), model = models.get(d.id);
+  node.hidden = true;
+  cell.out.append(node);
+  const swap = () => {
+    model.off("msg:custom", swap);
+    node.hidden = false;
+    cleanup?.();
+    old.remove();
+    for (const a of actions) model.send(a);
+  };
+  model.on("msg:custom", swap);
+}
+
+const cellOf = m => books.get(m.notebook)?.cells?.find(c => c?.id === m.cell) ?? extra.get(m.cell);
 const extra = new Map();                 // cells added with a template
 
 function onPython(text) {
@@ -179,7 +246,12 @@ function onPython(text) {
   } else {
     const out = cellOf(m).out;
     if (m.kind === "html") out.append(el("div", { innerHTML: m.html }));
-    else if (m.kind === "widget") { const place = el("div"); out.append(place); view(m.widget).then(n => place.replaceWith(n)); }
+    else if (m.kind === "widget") {
+      const place = el("div"), cell = cellOf(m);
+      if (cell.picture) { takeOver(cell, m.widget); return; }
+      out.append(place);
+      view(m.widget).then(n => place.replaceWith(n));
+    }
     else out.append(el("pre", { textContent: m.text.trimEnd(), className: m.error ? "bad" : "" }));
   }
 }
@@ -188,7 +260,6 @@ function onPython(text) {
 for (const b of data.notebooks) {
   const book = { data: b, node: el("article", { hidden: true }), tab: el("button", { type: "button", textContent: b.title, onclick: () => show(b.name) }) };
   books.set(b.name, book);
-  fillBook(book);
   $("tabs").append(book.tab);
   $("books").append(book.node);
 }
@@ -197,7 +268,7 @@ show(data.notebooks[0].name);
 $("all").onclick = () => runAll(open, true);
 $("restart").onclick = () => {
   const book = open;
-  if (book.cells.some(c => c && c.area.value !== c.source) && !confirm("Discard your changes to this notebook?")) return;
+  if (book.cells?.some(c => c && c.area.value !== c.source) && !confirm("Discard your changes to this notebook?")) return;
   busy = busy.then(() => { plc.restart(book.data.name); fillBook(book); });
 };
 
@@ -230,26 +301,13 @@ function theme(dark) {
 theme(matchMedia("(prefers-color-scheme: dark)").matches);
 $("theme").onclick = () => theme(document.body.dataset.jpThemeLight === "true");
 
-async function boot() {
-  try {
-    await new Promise((ok, fail) => document.head.append(el("script", { src: PYODIDE + "pyodide.js", integrity: PYODIDE_HASH, crossOrigin: "anonymous", onload: ok,
-      onerror: () => fail(new Error("no connection to cdn.jsdelivr.net")) })));
-    const py = await loadPyodide({ indexURL: PYODIDE });
-    for (const [path, text] of Object.entries(data.python)) {
-      py.FS.mkdirTree("/plc/" + path.split("/").slice(0, -1).join("/"));
-      py.FS.writeFile("/plc/" + path, text);
-    }
-    py.runPython("import sys; sys.path.insert(0, '/plc')");
-    const module = py.pyimport("browser");
-    module.host = onPython;
-    plc = module;
-  } catch (e) {
-    console.error(e);
-    status(`The virtual PLC could not be loaded: ${e.message}. The page needs an internet connection; reload it to try again.`, true);
-    return;
-  }
+async function ready() {
   document.querySelectorAll("button:disabled").forEach(b => { if (b.matches(".run-cell, #all, #restart")) b.disabled = false; });
-  await runAll(open, false);
-  status("Ready. Change any code and press Run (Shift+Enter).");
+  const book = books.get(data.notebooks[0].name), order = book.data.order.map(i => book.cells[i]);
+  for (const cell of order.slice(0, 3)) await run(cell);          // configuration, program, dashboard
+  status(matchMedia("(pointer: coarse)").matches ? "Ready. Change any code and press Run." : "Ready. Change any code and press Run (Shift+Enter).");
+  performance.mark("ready");
+  for (const cell of order.slice(3)) await run(cell);
 }
-boot();
+
+drawFirstPicture();

@@ -6,8 +6,9 @@ Several notebooks can connect to the same PLC.
 **For simulation, training and testing only.** Do not use it to control a real machine.
 
 **[Try it in your browser](https://basseldaou.github.io/plc-notebook/)**, without Jupyter and without installing anything.
-The demo is the single file [docs/index.html](docs/index.html). You can also download it and open it with a double click. It
-needs an internet connection to load Python for the browser.
+It also works on a phone. To keep a copy, download the single file
+[docs/plc-notebook-demo.html](docs/plc-notebook-demo.html) and open it with a double click. It needs an internet
+connection to load Python for the browser.
 
 ## Install
 
@@ -250,7 +251,13 @@ python -m unittest
 ```
 
 The tests use their own runtime and do not touch your PLCs.
-After a change to the package, the notebooks or `demo/`, build the demo page again with `python demo/build.py`.
+After a change to the package, the notebooks or `demo/`, build the demo page again:
+
+```
+uv run --no-project --python 3.13 demo/build.py
+```
+
+
 To run your own `.st` programs in the tests as well, set `PLC_NOTEBOOK_ST_FILES` to their folder.
 
 ## Licence and notices
@@ -266,3 +273,6 @@ Concept and direction by the project owner; code written with Claude, an AI assi
 This is an independent project. It is not affiliated with, certified by or endorsed by PLCopen, CODESYS, Beckhoff or
 Siemens. These names are trademarks of their owners and only describe the standards and systems referred to. The motion
 control blocks follow the names and behaviour of the PLCopen specification, but have not been certified.
+
+The demo page contains parts of the Python library, Copyright (C) Python Software Foundation, under the
+[PSF licence](https://docs.python.org/3.13/license.html).

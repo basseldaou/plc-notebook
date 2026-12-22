@@ -1,4 +1,5 @@
 """The demo page: up to date, and its notebooks run in the layer that replaces Jupyter."""
+import hashlib
 import json
 import subprocess
 import sys
@@ -48,7 +49,11 @@ asyncio.run(main())
 
 class DemoPage(unittest.TestCase):
     def test_page_is_up_to_date(self):
-        self.assertTrue(build.OUTPUT.read_text(encoding="utf-8") == build.build(), "run: python demo/build.py")
+        mark = f'<meta name="sources" content="{build.digest()}">'
+        for page in (build.WEBSITE, build.SINGLE):
+            self.assertIn(mark, page.read_text(encoding="utf-8"), f"{page.name} is outdated. See demo/build.py")
+        version = hashlib.sha256(build.LIBRARY_FILE.read_bytes()).hexdigest()[:12]
+        self.assertIn(f"python.zip?v={version}", build.WEBSITE.read_text(encoding="utf-8"))
 
     def test_all_notebooks_run(self):
         books = build.notebooks()

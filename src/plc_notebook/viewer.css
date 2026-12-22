@@ -46,7 +46,7 @@
 .plcv-lane button { border: 0; background: none; color: var(--plcv-muted); cursor: pointer; font-size: 16px;
   padding: 0; width: 22px; height: 22px; }
 .plcv-plot { flex: 1; min-width: 0; }
-.plcv canvas { display: block; width: 100%; cursor: crosshair; touch-action: none; }
+.plcv canvas { display: block; width: 100%; cursor: crosshair; touch-action: pan-y; }
 .plcv-foot { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 4px; color: var(--plcv-muted); min-height: 20px; }
 .plcv-foot .read { color: var(--plcv-text); }
 .plcv-key::before { content: ""; display: inline-block; width: 14px; height: 3px; margin-right: 5px;

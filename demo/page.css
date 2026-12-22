@@ -23,7 +23,7 @@ button:disabled { cursor: default !important; opacity: .5; }
 #status.bad { color: var(--bad); }
 .cell > .out:first-child { min-height: 460px; margin-bottom: 14px; }
 .text { max-width: 72ch; }
-.text h1 { font-size: 23px; margin: 14px 0 6px; } .text h2 { font-size: 19px; margin: 26px 0 4px; } .text h3 { font-size: 16px; margin: 20px 0 4px; }
+.text h2 { font-size: 23px; line-height: 1.25; margin: 14px 0 6px; } .text h3 { font-size: 19px; margin: 26px 0 4px; } .text h4 { font-size: 16px; margin: 20px 0 4px; }
 .text p, .text ul, .text ol { margin: 6px 0 10px; }
 .text code { font: 14px var(--jp-code-font-family); background: var(--field); padding: 1px 4px; border-radius: 3px; }
 .text table { border-collapse: collapse; margin: 8px 0; } .text th, .text td { text-align: left; padding: 4px 16px 4px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
@@ -42,4 +42,26 @@ button:disabled { cursor: default !important; opacity: .5; }
 .HBox { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0; align-items: center; } .control { box-sizing: border-box; max-width: 100%; }
 .HTML { font-size: 14px; }
 footer { margin-top: 40px; border-top: 1px solid var(--line); padding-top: 10px; color: var(--dim); font-size: 14px; } footer p { max-width: 80ch; }
+@media (max-width: 760px) {
+  #tabs { flex-wrap: nowrap; overflow-x: auto; margin: 0 -12px; padding: 0 12px; scrollbar-width: none; }
+  #tabs button { flex: none; }
+}
+/* Fingers need larger targets, and phones zoom into fields with small letters. */
+@media (pointer: coarse) {
+  #tabs button { min-height: 44px; } .top button, .bar button, .bar select, .cell .run-cell, .control { min-height: 40px; font-size: 16px; }
+  .cell .run-cell { padding: 4px 18px; } .code pre, .code textarea { font-size: 16px; }
+  .plct label { min-height: 36px; } .plct input { width: 22px !important; height: 22px !important; }
+  .plcv-bar button, .plcv-bar select, .plcv-bar input { height: 40px !important; font-size: 16px !important; min-width: 40px !important; }
+  .plcv-lane { grid-template-columns: 1fr auto 32px !important; } .plcv-lane button { width: 32px !important; height: 34px !important; }
+  .plcd-button { min-height: 48px !important; } .plcd-row { min-height: 42px !important; } .plcd-row input[type=text] { height: 40px !important; font-size: 16px; }
+  .plcd-row.wide input { height: 36px; } .plcd-switch { flex: none; }
+}
 @media (max-width: 560px) { body { padding: 0 12px 30px; } .top h1 { font-size: 24px; } .plcv-names { width: 130px !important; } }
+/* Signal viewer on a phone: the name above the value, the scale at the right. */
+@media (max-width: 560px) {
+  .plcv-names { width: 140px !important; }
+  .plcv-lane { position: relative; grid-template-columns: 1fr 32px !important; grid-template-rows: auto auto; align-content: center; gap: 0 !important; }
+  .plcv-lane .n { grid-area: 1 / 1; font-size: 12px; line-height: 16px; } .plcv-lane .vs { grid-area: 2 / 1; height: auto !important; align-items: flex-start !important; }
+  .plcv-lane .v { margin: 0 !important; font-size: 12px; line-height: 15px; } .plcv-lane button { grid-area: 1 / 2 / 3 / 3; }
+  .plcv-lane .r { position: absolute; right: 4px; top: 1px; } .plcv-lane .r:last-child { top: auto; bottom: 1px; }
+}
