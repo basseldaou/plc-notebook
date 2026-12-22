@@ -54,7 +54,8 @@ initial values. Running an unchanged cell leaves the PLC alone.
 
 ## Dashboard
 
-A `DASHBOARD` cell describes an operator interface. Run the cell to open it. Example: `notebooks/08_motion_dashboard.ipynb`.
+A `DASHBOARD` cell describes an operator interface. Run the cell to open it. Every example
+notebook has one; the largest is in `notebooks/08_motion_dashboard.ipynb`.
 New to this? Follow the step-by-step guide [Create a dashboard](docs/create-a-dashboard.md).
 
 ```

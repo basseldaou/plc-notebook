@@ -68,6 +68,7 @@ class DemoPage(unittest.TestCase):
             with self.subTest(name):
                 self.assertEqual(r["errors"], [])
                 self.assertTrue(r["messages"] or r["html"])
+                self.assertTrue(r["boards"], "no dashboard")
         self.assertEqual(report["motor"]["running"][0]["value"], "TRUE")
         self.assertIn("T#3s", report["01_conveyor"]["html"])
 

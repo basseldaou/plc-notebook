@@ -1,3 +1,4 @@
+import json
 import random
 import unittest
 
@@ -383,6 +384,19 @@ END_PROGRAM""", verbose=False)
 
     def test_own_enumeration_may_use_the_same_names(self):
         plc("", "", "TYPE MC_DIRECTION : (mcPositiveDirection, mcOther); END_TYPE\nTYPE E : (mcBuffered); END_TYPE")
+
+    def test_pick_and_place_example_grips_at_the_right_end(self):
+        book = json.loads((helpers.ROOT / "notebooks" / "07_motion_pick_and_place.ipynb").read_text(encoding="utf-8"))
+        source = next(s for s in ("".join(c["source"]) for c in book["cells"]) if s.startswith("PROGRAM"))
+        p = VirtualPLC(source, verbose=False)
+        p.set("Enable", True)
+        closed, changes = False, []
+        for _ in range(500):
+            p.scan()
+            if p.get("Gripper") != closed:
+                closed = not closed
+                changes.append((closed, round(p.get("X.ActualPosition"), 3)))
+        self.assertEqual(changes[:4], [(True, 200.0), (False, 20.0)] * 2)
 
 
 if __name__ == "__main__":
