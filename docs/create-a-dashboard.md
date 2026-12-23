@@ -229,6 +229,7 @@ A complete example with two synchronized axes is in [08_motion_dashboard.ipynb](
 | `STATES` | The PLCopen state diagram | `AXIS_REF` |
 | `MOTOR` | A turning motor | `BOOL`, or its speed |
 | `CONVEYOR` | A belt that fills a box | `BOOL` of the belt motor |
+| `PICKPLACE` | A gantry with a gripper that packs a box | 2 `AXIS_REF` |
 
 The options of each element are in the [README](../README.md#dashboard).
 

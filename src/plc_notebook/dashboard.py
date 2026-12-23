@@ -59,8 +59,10 @@ class Dashboard(anywidget.AnyWidget):
                     path = out["options"][option.lower()]
                     self._check(e, [path], "BOOL" if kind == "variable" else "number")
                     out["options"][option.lower()] = ref(path)
-            if "points" in out["options"]:
-                out["options"]["points"] = [[i, ref(p)] for i, p in self._points(e, out["options"]["points"])]
+                elif kind == "points" and option.lower() in out["options"]:
+                    out["options"][option.lower()] = [[i, ref(p)] for i, p in self._points(e, out["options"][option.lower()])]
+            if len(out["options"].get("boxx", ())) != len(out["options"].get("boxz", ())):
+                raise RuntimeFault(f"DASHBOARD line {e['line']}: BOXX and BOXZ need the same number of places")
             members = MEMBERS.get(e["kind"])
             out["refs"] = [[ref(f"{n}.{m}") for m in members] if members else ref(n) for n in e["names"]]
             self.elements.append(out)
@@ -80,7 +82,7 @@ class Dashboard(anywidget.AnyWidget):
             raise RuntimeFault(f"DASHBOARD line {e['line']}: {path} must be an ARRAY of numbers")
         first, last = map(int, bounds.split(".."))
         if last - first >= MAX_POINTS:
-            raise RuntimeFault(f"DASHBOARD line {e['line']}: POINTS shows at most {MAX_POINTS} positions")
+            raise RuntimeFault(f"DASHBOARD line {e['line']}: {path} has more than {MAX_POINTS} positions")
         return [(i, f"{path}[{i}]") for i in range(first, last + 1)]
 
     def _check(self, e, names, needs):

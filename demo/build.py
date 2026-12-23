@@ -56,8 +56,8 @@ EXAMPLES = {
                            "Press **Back** and wait. Then press **Start** and watch the curve. Try the mode `mcBlendingHigh` as well."),
     "06_motion_gear_and_cam": ("Gear and cam", "Axes follow each other without a shaft between them.",
                                "Switch on **Turn shaft** and **Couple roller**, then press **Couple bar**."),
-    "07_motion_pick_and_place": ("Pick and place", "A gripper carries parts in an endless sequence.",
-                                 "The gripper works by itself. Switch **Automatic** off: it finishes its part and waits."),
+    "07_motion_pick_and_place": ("Pick and place", "Two axes and a gripper pack parts into a box.",
+                                 "The machine packs by itself. Slow it down with **Speed**, or switch **Parts arrive** off: the gripper waits."),
 }
 
 

@@ -90,6 +90,7 @@ Every element has the form `ELEMENT 'Text' : Variable (options);`
 | `TREND` | 1 to 3 numbers | Lines over the last seconds | `SECONDS` (10), `MIN`, `MAX`, `UNIT` |
 | `MOTOR` | `BOOL`, or a number as speed | A motor whose fan turns | `SPEED` (a number variable), `MAX` (speed at 100 %, normally 100), `UNIT` |
 | `CONVEYOR` | `BOOL` of the belt motor | A belt with bottles, a photo-eye and a box | `POSITION` (place of the bottle in %), `COUNT` with `MAX` (bottles in the box) |
+| `PICKPLACE` | 2 `AXIS_REF`: to the side, up and down | A gantry with gripper, a belt with parts and a box | `MIN`, `MAX` (of the first axis), `DEPTH` (second axis at the table; 0 is up), `SIZE` of a part, `PICK` (position of the belt end), `BOXX` and `BOXZ` (arrays with the places in the box), `GRIPPER`, `HELD` (`BOOL`), `COUNT` (parts in the box). All needed. `FEED` (next part on the belt in %) |
 
 - `GROUP 'Title'` ... `END_GROUP` puts elements in one box.
 - `COLOR` is `GREEN`, `RED`, `YELLOW`, `BLUE` or `GRAY`.
@@ -213,7 +214,7 @@ with a simulated axis. The block, input and output names are those of the standa
 | `notebooks/04_motion_single_axis.ipynb` | Power, reference, jog, absolute and relative moves, home and saved positions (teach), limits, halt, stop, axis error |
 | `notebooks/05_motion_blending.ipynb` | Buffered and blended moves, override |
 | `notebooks/06_motion_gear_and_cam.ipynb` | Electronic gear and cam on a rotary master axis |
-| `notebooks/07_motion_pick_and_place.ipynb` | A step sequence with `CASE` that repeats by itself |
+| `notebooks/07_motion_pick_and_place.ipynb` | Two axes and a gripper pack parts into boxes, as a step sequence with `CASE` |
 | `notebooks/08_motion_dashboard.ipynb` | Two synchronized axes, operated from a dashboard |
 
 **Blocks:** `MC_Power`, `MC_Reset`, `MC_Home`, `MC_Stop`, `MC_Halt`, `MC_MoveAbsolute`, `MC_MoveRelative`,

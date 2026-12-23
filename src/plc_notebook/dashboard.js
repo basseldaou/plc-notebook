@@ -55,7 +55,7 @@ function render({ model, el: root }) {
   const pending = new Map();                            // element -> number of the write still on its way
   const releases = new Set();                           // buttons pressed at the moment
   const observers = [];
-  const jumps = new Set(data.elements.flatMap(e => e.options.position ?? []));      // back to the start: no way in between
+  const jumps = new Set(data.elements.flatMap(e => ["position", "feed", "count"].flatMap(o => e.options[o] ?? [])));      // back to the start: no way in between
   let keep = 1000;                                      // ms of history that the elements need
   root.dataset.lmSuppressShortcuts = "true";            // keys belong to the dashboard, not to JupyterLab
 
@@ -169,7 +169,7 @@ function render({ model, el: root }) {
       });
       return label(e, "wide", input, out, unit(e));
     },
-    AXES: axes, STATES: states, TREND: trend, MOTOR: motor, CONVEYOR: conveyor
+    AXES: axes, STATES: states, TREND: trend, MOTOR: motor, CONVEYOR: conveyor, PICKPLACE: pickPlace
   };
 
   // -- one or more linear axes on a common scale --
@@ -343,42 +343,91 @@ function render({ model, el: root }) {
     return el("figure", {}, el("figcaption", { textContent: e.text }), pic);
   }
 
-  // -- a belt that carries bottles into a box --
+  // -- a carton, seen from the side, in two layers: a gripper can be drawn between them --
+  function carton() {
+    const back = svg("g"), front = svg("g"), inside = svg("g"), rear = svg("g", {}, back, inside), layers = [rear, front];
+    let swap = -1e9, gone = 0, had = null;
+    return {
+      rear, front, inside,
+      /** x, y: lower left corner. lip: height of the front that hides the content. open: things come in from the left */
+      shape(x, y, w, h, lip, open) {
+        const flap = Math.min(16, w * 0.12), t = 4;
+        back.replaceChildren(svg("rect", { x, y: y - h, width: w, height: h, class: "carton-in" }),
+          svg("path", { d: `M${x + w},${y - h}l${flap},${flap * 0.7}l-2,3l${-flap + 2},${-flap * 0.6}z`, class: "carton" }),
+          ...open ? [] : [svg("path", { d: `M${x},${y - h}l${-flap},${flap * 0.7}l2,3l${flap - 2},${-flap * 0.6}z`, class: "carton" })]);
+        front.replaceChildren(svg("rect", { x: x + w - t, y: y - h, width: t, height: h, class: "carton" }),
+          ...open ? [] : [svg("rect", { x, y: y - h, width: t, height: h, class: "carton" })],
+          svg("rect", { x, y: y - lip, width: w, height: lip, class: "carton" }),
+          svg("rect", { x: x + w / 2 - 7, y: y - lip, width: 14, height: lip, class: "tape" }));
+      },
+      /** The number in the carton. Back to 0: the full one leaves to the right, an empty one comes. Returns what to show. */
+      change(n, way, now) {
+        if (had > 0 && n === 0) { swap = now; gone = had; }
+        if (n > 0) swap = -1e9;
+        had = n;
+        const u = (now - swap) / 700, ease = v => v * v * (3 - 2 * v);
+        if (u < 2) kick();
+        const dx = u < 1 ? way * ease(u) : u < 2 ? way * (1 - ease(u - 1)) : 0;
+        layers.forEach(g => g.setAttribute("transform", `translate(${dx.toFixed(1)},0)`));
+        return u < 1 ? gone : n;
+      }
+    };
+  }
+  /** Rollers of a table under a carton. */
+  const rollers = (x1, x2, y, r) => {
+    const n = Math.max(2, Math.round((x2 - x1) / (r * 3))), out = [svg("rect", { x: x1, y: y + r, width: x2 - x1, height: r * 1.3, class: "steel" })];
+    for (let k = 0; k < n; k++) out.push(svg("circle", { cx: x1 + (k + 0.5) * (x2 - x1) / n, cy: y + r, r: r - 0.5, class: "steel" }));
+    return out;
+  };
+  /** Cuts off what leaves the picture at the right edge. */
+  function edge(...kids) {
+    const id = uid + "e" + nextId++, area = svg("rect", { x: 0, y: -200, height: 1200 });
+    return { area, g: svg("g", {}, svg("clipPath", { id }, area), svg("g", { "clip-path": `url(#${id})` }, ...kids)) };
+  }
+
+  // -- a belt that brings bottles to a carton --
   function conveyor(e) {
-    const { position, count, max = 0 } = e.options, H = 226, BELT = 112, L = 34;
+    const { position, count, max = 0 } = e.options, H = 216, BELT = 142, L = 34;
     const pic = svg("svg", { height: H, class: "plcd-belt", role: "img" });
     const BOTTLE = "M-10,0V-26C-10,-33 -4,-34 -4,-40V-46H4V-40C4,-34 10,-33 10,-26V0z";
     const bottle = () => svg("g", { class: "bottle" }, svg("path", { d: BOTTLE }), svg("rect", { x: -10, y: -21, width: 20, height: 10, class: "label" }),
-      svg("rect", { x: -5, y: -50, width: 10, height: 5, rx: 1, class: "cap" }));
-    const back = svg("g"), tread = svg("path", { class: "tread" }), moving = bottle(), inBox = svg("g"), front = svg("g");
-    const drums = [0, 1].map(() => svg("g", {}, svg("circle", { r: 15, class: "steel" }), svg("path", { d: "M-11,0H11M0,-11V11", class: "spoke" })));
-    const lamp = svg("circle", { r: 7, class: "eye" }), beam = svg("path", { class: "ray" });
-    const drive = svg("text", { class: "name", x: 0, y: 14 }), content = svg("text", { class: "name", y: H - 6, "text-anchor": "middle" });
-    pic.append(back, tread, ...drums, beam, lamp, moving, inBox, front, drive, content);
+      svg("rect", { x: -5, y: -50, width: 10, height: 5, rx: 1, class: "cap" }), svg("path", { d: "M-6.5,-25V-4", class: "shine" }));
+    const back = svg("g"), tread = svg("path", { class: "tread" }), moving = bottle(), front = svg("g"), box = carton();
+    const drums = [0, 1].map(() => svg("g", {}, svg("circle", { r: 11, class: "steel" }), svg("path", { d: "M-8,0H8M0,-8V8", class: "spoke" })));
+    const lamp = svg("rect", { width: 12, height: 9, rx: 2, class: "eye" }), beam = svg("path", { class: "ray" });
+    const drive = svg("text", { class: "name", x: 0, y: 14 }), content = svg("text", { class: "name", y: H - 4, "text-anchor": "middle" });
+    const cut = edge(box.rear, box.front);
+    pic.append(back, tread, ...drums, beam, moving, ...count === undefined ? [] : [cut.g], front, lamp, drive, content);
     const places = Math.min(24, Math.ceil(max)), bottles = count === undefined ? [] : [...Array(places)].map(bottle);
-    inBox.append(...bottles);
-    let W = 0, R = 0, box = 0, wide = 0, size = 1, columns = 1, step = 0;
+    box.inside.append(...bottles);
+    let W = 0, R = 0, D = 0, left = 0, columns = 1, rows = 1, pitch = 28;
     let pace = 0, phase = 0, before = null, last = null, had = null, flash = -1e9;
-    const fell = Array(places).fill(-1e9);                 // when each bottle dropped into the box
+    const slides = Array(places).fill(null);               // [start, ms] of a bottle that slides from the belt into the carton
     const place = () => {
       const w = pic.clientWidth;
       if (!w || w === W) return;
       W = w;
-      wide = count === undefined ? 0 : W < 460 ? 96 : 132;
-      R = W - 24 - (wide ? wide + 18 : 0);
-      box = R + 22;
-      columns = Math.min(places, places > 12 ? 8 : places > 4 ? Math.ceil(places / 2) : places) || 1;
-      step = (wide - 10) / columns;
-      size = Math.min(1, step / 24, 60 / (Math.ceil(places / columns) * 52));
-      back.replaceChildren(...[L + 30, R - 30].map(x => svg("path", { d: `M${x},${BELT + 18}L${x - 8},${H - 26}M${x},${BELT + 18}L${x + 8},${H - 26}`, class: "leg" })),
-        svg("path", { d: `M0,${H - 25}H${W}`, class: "grid zero" }), svg("rect", { x: L - 15, y: BELT, width: R - L + 30, height: 30, rx: 15, class: "belt" }));
-      set(tread, { d: `M${L},${BELT + 1.5}H${R}` });
-      drums.forEach((d, k) => { d.x = k ? R : L; });
-      set(lamp, { cx: R + 4, cy: BELT - 74 });
-      set(beam, { d: `M${R + 4},${BELT - 66}V${BELT - 2}` });
-      if (wide) front.replaceChildren(svg("path", { d: `M${box},${H - 96}V${H - 26}H${box + wide}V${H - 96}`, class: "crate" }),
-        svg("path", { d: `M${box},${H - 62}h${wide}M${box},${H - 44}h${wide}`, class: "slat" }));
-      content.setAttribute("x", box + wide / 2);
+      columns = Math.min(places, W < 460 ? 3 : 6) || 1;
+      rows = Math.ceil(places / columns) || 1;
+      pitch = W < 460 ? 25 : 30;
+      const wide = count === undefined ? 0 : columns * pitch + 18;
+      left = W - wide - (wide ? W < 460 ? 18 : 40 : 0);
+      D = wide ? left - 20 : W - 24;                       // the last drum; the photo-eye stands just before it
+      R = D - 8;
+      const leg = (x, y) => svg("path", { d: `M${x},${y}V${H - 22}M${x - 7},${H - 22}h14`, class: "leg" });
+      back.replaceChildren(svg("path", { d: `M0,${H - 21}H${W}`, class: "grid zero" }), leg(L + 24, BELT + 22), leg(D - 24, BELT + 22),
+        svg("rect", { x: L - 11, y: BELT, width: D - L + 22, height: 22, rx: 11, class: "belt" }),
+        ...wide ? [leg(left + 12, BELT + 14), leg(W - 12, BELT + 14), ...rollers(left - 4, W, BELT, 6),
+          svg("path", { d: `M${D + 6},${BELT + 1.5}H${left}`, class: "plate" })] : []);
+      set(tread, { d: `M${L},${BELT + 1.5}H${D}` });
+      drums.forEach((d, k) => { d.x = k ? D : L; });
+      set(lamp, { x: R - 6, y: BELT - 78 });
+      set(beam, { d: `M${R},${BELT - 69}V${BELT - 2}` });
+      front.replaceChildren(svg("rect", { x: 0, y: BELT - 66, width: L + 26, height: 66, rx: 3, class: "steel" }),
+        svg("path", { d: `M${L + 21},${BELT - 58}v52M10,${BELT - 52}h22M10,${BELT - 45}h22M10,${BELT - 38}h22`, class: "spoke" }));
+      if (wide) box.shape(left, BELT, wide, 60 + (rows - 1) * 9, 15, true);
+      set(cut.area, { width: W });
+      content.setAttribute("x", left + wide / 2);
       kick();
     };
     const seen = new ResizeObserver(place);
@@ -395,19 +444,23 @@ function render({ model, el: root }) {
       pace += (goal - pace) * Math.min(1, dt * (moved > 0 ? 12 : 2.5));
       phase += pace * dt * (R - L);
       tread.setAttribute("stroke-dashoffset", (-phase % 24).toFixed(1));
-      drums.forEach(d => d.setAttribute("transform", `translate(${d.x},${BELT + 15}) rotate(${(phase / 15 * 57.3 % 360).toFixed(1)})`));
+      drums.forEach(d => d.setAttribute("transform", `translate(${d.x},${BELT + 11}) rotate(${(phase / 11 * 57.3 % 360).toFixed(1)})`));
       moving.style.display = p === null || p <= 0 ? "none" : "";
       moving.setAttribute("transform", `translate(${(L + clamp(p ?? 0, 0, 100) / 100 * (R - L)).toFixed(1)},${BELT})`);
       if (count !== undefined) {
-        const n = Math.max(0, Math.floor((at(count) ?? 0) + 1e-6));
-        if (had !== null && n > had) { for (let k = had; k < Math.min(n, places); k++) fell[k] = now; flash = now; }
+        const n = Math.max(0, Math.floor((at(count) ?? 0) + 1e-6)), shown = box.change(n, W - left + 20, now);
+        // The first one goes to the far end, the back row first: so the way is always free.
+        const spot = k => [left + 7 + (columns - k % columns - 0.5) * pitch, BELT - (rows - 1 - Math.floor(k / columns)) * 9];
+        if (had !== null && n > had) {
+          for (let k = had; k < Math.min(n, places); k++) slides[k] = [now, 2000 * (spot(k)[0] - R) / clamp(pace * (R - L), 180, 600)];
+          flash = now;
+        }
         had = n;
         bottles.forEach((b, k) => {
-          b.style.display = k < n ? "" : "none";
-          const f = clamp((now - fell[k]) / 420, 0, 1), row = Math.floor(k / columns);
-          const x = box + 5 + (k % columns + 0.5) * step, y = H - 27 - row * 50 * size;
-          const px = R + (x - R) * f, py = BELT + (y - BELT) * f * f - Math.sin(Math.PI * f) * 14;
-          b.setAttribute("transform", `translate(${px.toFixed(1)},${py.toFixed(1)}) scale(${(1 + (size - 1) * f).toFixed(3)})`);
+          b.style.display = k < shown ? "" : "none";
+          const f = slides[k] ? clamp((now - slides[k][0]) / slides[k][1], 0, 1) : 1, [x, y] = spot(k);
+          const way = f * (2 - f);                         // from the speed of the belt evenly to rest
+          b.setAttribute("transform", `translate(${(R + (x - R) * way).toFixed(1)},${(BELT + (y - BELT) * way).toFixed(1)})`);
           if (k < n && f < 1) kick();
         });
         const full = max > 0 && n >= max;
@@ -418,6 +471,110 @@ function render({ model, el: root }) {
       pic.classList.toggle("on", on);
       setText(drive, on ? "Belt running" : "Belt stopped");
       const text = `${e.text || "Conveyor"}: ${drive.textContent}${count === undefined ? "" : ", " + content.textContent}`;
+      if (pic.getAttribute("aria-label") !== text) pic.setAttribute("aria-label", text);
+    });
+    return el("figure", { className: "plcd-wide" }, ...(e.text ? [el("figcaption", { textContent: e.text })] : []), pic);
+  }
+
+  // -- pick and place: X carries Z, Z carries the gripper. Z = 0 is up, DEPTH is a part standing on the table --
+  function pickPlace(e) {
+    const { min, max, depth, size, pick, boxx, boxz, gripper, held, feed, count, unit: u = "mm" } = e.options;
+    const pic = svg("svg", { class: "plcd-gantry", role: "img" }), [X, Z] = e.refs;
+    const part = () => svg("g", { class: "part" }, svg("rect", { class: "side" }), svg("path", { class: "band" }));
+    const back = svg("g"), tread = svg("path", { class: "tread" }), coming = part(), carried = part(), front = svg("g"), box = carton(), cuts = [edge(box.rear), edge(box.front)];
+    const stored = boxx.map(part);
+    box.inside.append(...stored);
+    const tube = svg("rect", { class: "steel" }), rod = svg("rect", { class: "rod" }), palm = svg("rect", { class: "palm" });
+    const jaws = [svg("path", { class: "jaw" }), svg("path", { class: "jaw" })];
+    const carriage = svg("g", { class: "car" }, svg("rect", { rx: 4 }), svg("circle", { class: "wheel" }), svg("circle", { class: "wheel" }));
+    const texts = ["start", "middle", "end"].map(a => svg("text", { class: "name", y: 15, "text-anchor": a })), content = svg("text", { class: "name", "text-anchor": "middle" });
+    const eye = svg("circle", { r: 4.5, class: "eye" });
+    pic.append(back, tread, coming, cuts[0].g, rod, tube, ...jaws, carried, palm, cuts[1].g, front, eye, carriage, ...texts, content);
+    const TOP = 28, NAME = 20;
+    let W = 0, s = 1, x = v => v, table = 0, beam = 0, way = 0, grip = null, before = null, x0 = 0, stands = [];
+    const shape = g => {
+      const a = size * s;
+      set(g.children[0], { x: -a / 2, y: -a, width: a, height: a, rx: Math.min(3, a / 8) });
+      set(g.children[1], { d: `M${-a / 2},${-a * 0.5}h${a}` });
+      g.children[1].setAttribute("stroke-width", a * 0.18);
+    };
+    const move = (g, px, py) => g.setAttribute("transform", `translate(${px.toFixed(1)},${py.toFixed(1)})`);
+    /** Everything that depends on the width of the picture and on the places the program has told. */
+    const place = () => {
+      const w = pic.clientWidth, spots = [val(pick), ...boxx.map(p => val(p[1])), ...boxz.map(p => val(p[1]))];
+      if (!w || spots.some(v => typeof v !== "number") || (w === W && spots.join() === stands.join())) return;
+      W = w; stands = spots;
+      s = Math.min(1.15, (W - 20) / (max - min), 300 / (depth + size));
+      const pad = (W - (max - min) * s) / 2, foot = Math.max(26, 44 * s);
+      x = v => pad + (v - min) * s;
+      beam = TOP + 18 * s;
+      table = beam + (depth + size + 58) * s;
+      const floor = table + foot, H = floor + NAME + 4, stop = x(spots[0]) + size * s / 2;
+      pic.setAttribute("height", H);
+      const xs = spots.slice(1, 1 + boxx.length), zs = spots.slice(1 + boxx.length), rows = depth - Math.min(...zs) + size;
+      const l = x(Math.min(...xs)) - (size / 2 + 13) * s, r = x(Math.max(...xs)) + (size / 2 + 13) * s;
+      x0 = x(min) + 4; way = W - l + 20;
+      const leg = (px, y) => svg("path", { d: `M${px},${y}V${floor}M${px - 6},${floor}h12`, class: "leg" }), b = 14 * s + 4;
+      const post = px => svg("rect", { x: px - 5, y: beam, width: 10, height: floor - beam, class: "steel" });
+      back.replaceChildren(svg("path", { d: `M0,${floor + 1}H${W}`, class: "grid zero" }), post(x(min)), post(x(max)),
+        svg("rect", { x: x(min) - 10, y: beam - 7 * s, width: (max - min) * s + 20, height: 14 * s, rx: 2, class: "steel" }),
+        svg("path", { d: `M${x(min)},${beam}H${x(max)}`, class: "spoke" }),
+        leg(x0 + 16, table + b), leg(stop - 12, table + b), leg(l + 8, table + 12), leg(r - 8, table + 12),
+        svg("rect", { x: x0, y: table, width: stop - x0, height: b, rx: b / 2, class: "belt" }),
+        svg("path", { d: `M${stop + 2},${table + b}V${table - size * s * 0.35}`, class: "stop" }), ...rollers(l - 8, Math.min(W, r + 24), table, 5));
+      set(tread, { d: `M${x0 + b / 2},${table + 1.5}H${stop - b / 2}` });
+      const cover = Math.min(46 * s + 6, x(spots[0]) - size * s / 2 - 8 - x0 + 10);
+      front.replaceChildren(svg("rect", { x: x0 - 10, y: table - (size + 14) * s, width: cover, height: (size + 14) * s, rx: 3, class: "steel" }),
+        svg("path", { d: `M${x0 - 14 + cover},${table - (size + 8) * s}V${table - 4}`, class: "spoke" }));
+      set(eye, { cx: stop + 2, cy: table - size * s * 0.35 - 5 });
+      box.shape(l, table, r - l, (rows + 6) * s, size * s * 0.42, false);
+      cuts.forEach(c => set(c.area, { width: W }));
+      set(content, { x: (l + r) / 2, y: H - 3 });
+      set(texts[0], { x: 0 }); set(texts[1], { x: W / 2 }); set(texts[2], { x: W });
+      [coming, carried, ...stored].forEach(shape);
+      const cw = 46 * s;
+      set(carriage.children[0], { x: -cw / 2, y: beam - 15 * s, width: cw, height: 30 * s });
+      [1, 2].forEach(k => set(carriage.children[k], { cx: (k === 1 ? -1 : 1) * cw * 0.3, cy: beam, r: 4 * s }));
+      kick();
+    };
+    const seen = new ResizeObserver(() => { if (values) place(); });
+    seen.observe(pic);
+    observers.push(seen);
+    updates.push(place);
+    frames.push((at, t) => {
+      if (!W) return;
+      const dt = before === null ? 0 : clamp(t - before, 0, 200) / 1000, closed = !!at(gripper), a = size * s;
+      before = t;
+      grip = grip === null ? +closed : clamp(grip + (closed ? dt : -dt) / 0.15, 0, 1);
+      const px = x(at(X[0]) ?? min), z = at(Z[0]) ?? 0, bottom = table - (depth - z) * s, top = bottom - a, holding = !!at(held);
+      carriage.setAttribute("transform", `translate(${px.toFixed(1)},0)`);
+      carriage.classList.toggle("bad", val(X[1]) === ERRORSTOP || val(Z[1]) === ERRORSTOP);
+      const palmY = top - 18 * s, from = beam + 15 * s, half = Math.max(2, (palmY - from) * 0.5);
+      set(tube, { x: px - 9 * s, y: from - 1, width: 18 * s, height: Math.max(half, 6 * s) });
+      set(rod, { x: px - 5 * s, y: from, width: 10 * s, height: Math.max(0, palmY - from) });
+      const jaw = a / 2 + (1 - grip) * 6 * s, thick = 5 * s;
+      set(palm, { x: px - a / 2 - 11 * s, y: palmY, width: a + 22 * s, height: 11 * s, rx: 2 });
+      jaws.forEach((j, k) => {
+        const d = k ? 1 : -1;
+        j.setAttribute("d", `M${px + d * jaw},${bottom - a * 0.4}h${d * thick}V${palmY + 6 * s}h${-d * thick}z`);
+      });
+      const f = feed === undefined ? null : at(feed);
+      coming.style.display = f === null || f <= 0 ? "none" : "";
+      move(coming, x0 + (x(val(pick)) - x0) * clamp(f ?? 0, 0, 100) / 100, table);
+      tread.setAttribute("stroke-dashoffset", (-(x(val(pick)) - x0) * (f ?? 0) / 100 % 24).toFixed(1));
+      eye.classList.toggle("sees", f >= 100);
+      carried.style.display = holding ? "" : "none";
+      move(carried, px, bottom);
+      const n = Math.max(0, Math.floor((at(count) ?? 0) + 1e-6)), full = n >= stored.length, shown = box.change(n, way, performance.now());
+      stored.forEach((g, k) => {
+        g.style.display = k < shown ? "" : "none";
+        move(g, x(val(boxx[k][1])), table - (depth - val(boxz[k][1])) * s);
+      });
+      setText(content, full ? "Box full" : `${n} of ${stored.length}`);
+      setText(texts[0], `X ${fixed(at(X[0]) ?? 0, 0)} ${u}`);
+      setText(texts[1], `Z ${fixed(z, 0)} ${u}`);
+      setText(texts[2], holding ? "Holds a part" : closed ? "Gripper closed" : "Gripper open");
+      const text = `${e.text || "Pick and place"}: ${texts[2].textContent}, ${content.textContent}`;
       if (pic.getAttribute("aria-label") !== text) pic.setAttribute("aria-label", text);
     });
     return el("figure", { className: "plcd-wide" }, ...(e.text ? [el("figcaption", { textContent: e.text })] : []), pic);
@@ -505,7 +662,7 @@ function render({ model, el: root }) {
     const card = el("div", { className: "plcd-group", role: "group", ariaLabel: g.title });
     if (g.title) card.append(el("h4", { textContent: g.title }));
     const kinds = g.elements.map(i => data.elements[i].kind);
-    if (kinds.some(k => ["AXES", "TREND", "CONVEYOR"].includes(k))) card.classList.add("full");
+    if (kinds.some(k => ["AXES", "TREND", "CONVEYOR", "PICKPLACE"].includes(k))) card.classList.add("full");
     else if (kinds.includes("STATES")) card.classList.add("half");
     let buttons = null;                                  // neighbouring buttons share a row
     for (const i of g.elements) {

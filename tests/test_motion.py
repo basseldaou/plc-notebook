@@ -447,18 +447,27 @@ END_PROGRAM""", verbose=False)
         press("DoReset")
         self.assertEqual(press("DoHome"), 50.0)
 
-    def test_pick_and_place_example_grips_at_the_right_end(self):
+    def test_pick_and_place_example_fills_boxes_without_collision(self):
         book = json.loads((helpers.ROOT / "notebooks" / "07_motion_pick_and_place.ipynb").read_text(encoding="utf-8"))
-        source = next(s for s in ("".join(c["source"]) for c in book["cells"]) if s.startswith("PROGRAM"))
+        source = "\n".join(s for s in ("".join(c["source"]) for c in book["cells"]) if s.startswith(("TYPE", "PROGRAM")))
         p = VirtualPLC(source, verbose=False)
         p.set("Enable", True)
-        closed, changes = False, []
-        for _ in range(500):
+        closed, picks, places, last = False, [], [], 0.0
+        for _ in range(4500):
             p.scan()
+            x, z = p.get("X.ActualPosition"), p.get("Z.ActualPosition")
+            if abs(x - last) > 1e-9:
+                self.assertAlmostEqual(z, 0.0)       # to the side only while the gripper is up
+            last = x
             if p.get("Gripper") != closed:
                 closed = not closed
-                changes.append((closed, round(p.get("X.ActualPosition"), 3)))
-        self.assertEqual(changes[:4], [(True, 200.0), (False, 20.0)] * 2)
+                (picks if closed else places).append((round(x, 3), round(z, 3)))
+                self.assertEqual(p.get("Holding"), closed)
+        self.assertGreaterEqual(p.get("Boxes"), 1)
+        self.assertEqual(p.get("Parts"), len(places))
+        self.assertEqual(set(picks), {(130.0, 120.0)})
+        slots = [(x, z) for z in (120.0, 80.0) for x in (400.0, 464.0, 528.0)]
+        self.assertEqual(places[:7], slots + slots[:1])
 
 
 if __name__ == "__main__":

@@ -16,6 +16,7 @@ VAR
     Speed : LREAL := 5.0;
     count : INT;
     Marks : ARRAY[2..3] OF LREAL;
+    Long : ARRAY[1..3] OF LREAL;
     edge : R_TRIG;
     X1, X2 : AXIS_REF;
     p1, p2 : MC_Power;
@@ -57,6 +58,8 @@ class Language(unittest.TestCase):
                            ("CONVEYOR : a (COUNT := n);", "COUNT needs MAX"),
                            ("CONVEYOR : a (SPEED := n);", "has no option SPEED"),
                            ("AXES : a, b (MIN := 0, MAX := 9, TARGET := n);", "only one axis"),
+                           ("PICKPLACE : a, b (MIN := 0, MAX := 9);", "needs DEPTH"),
+                           ("PICKPLACE : a (MIN := 0, MAX := 9, DEPTH := 9, SIZE := 1, PICK := n, BOXX := n, BOXZ := n, GRIPPER := On, HELD := On, COUNT := count);", "needs two axes"),
                            ("", "is empty")):
             with self.subTest(body), self.assertRaises(CellError) as e:
                 layout(body)
@@ -185,7 +188,9 @@ class Operation(unittest.TestCase):
                            ("CONVEYOR : Speed;", "of type BOOL"),
                            ("AXES : X1 (MIN := 0, MAX := 9, POINTS := Speed);", "must be an ARRAY of numbers"),
                            ("AXES : X1 (MIN := 0, MAX := 9, POINTS := Marks[2]);", "must be an ARRAY of numbers"),
-                           ("AXES : X1 (MIN := 0, MAX := 9, HOME := On);", "On must be a number")):
+                           ("AXES : X1 (MIN := 0, MAX := 9, HOME := On);", "On must be a number"),
+                           ("PICKPLACE : X1, X2 (MIN := 0, MAX := 9, DEPTH := 9, SIZE := 1, PICK := Speed, BOXX := Marks, BOXZ := Speed, GRIPPER := On, HELD := On, COUNT := count);", "must be an ARRAY of numbers"),
+                           ("PICKPLACE : X1, X2 (MIN := 0, MAX := 9, DEPTH := 9, SIZE := 1, PICK := Speed, BOXX := Marks, BOXZ := Long, GRIPPER := On, HELD := On, COUNT := count);", "same number of places")):
             with self.subTest(body), self.assertRaises(RuntimeFault) as e:
                 async def build():
                     Dashboard(self.client, self.plc, layout(body))

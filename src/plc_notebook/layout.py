@@ -32,10 +32,16 @@ KINDS = {
                   {"SPEED": "signal", "MAX": "number", "UNIT": "text"}, "motor"),
     "CONVEYOR": Kind("CONVEYOR 'Line' : Motor (POSITION := Bottle, COUNT := Bottles, MAX := 6);",
                      {"POSITION": "signal", "COUNT": "signal", "MAX": "number"}, "BOOL"),
+    "PICKPLACE": Kind("PICKPLACE : X, Z (MIN := 0, MAX := 600, DEPTH := 120, SIZE := 40, PICK := PickX, BOXX := SlotX, "
+                      "BOXZ := SlotZ, GRIPPER := Gripper, HELD := Holding, FEED := Feed, COUNT := InBox);",
+                      {**_SCALE, "DEPTH": "number", "SIZE": "number", "PICK": "signal", "BOXX": "points", "BOXZ": "points",
+                       "GRIPPER": "variable", "HELD": "variable", "FEED": "signal", "COUNT": "signal"}, "AXIS_REF", 2),
 }
-_REQUIRED = {"SLIDER": ("MIN", "MAX"), "AXES": ("MIN", "MAX")}
+_REQUIRED = {"SLIDER": ("MIN", "MAX"), "AXES": ("MIN", "MAX"),
+             "PICKPLACE": ("MIN", "MAX", "DEPTH", "SIZE", "PICK", "BOXX", "BOXZ", "GRIPPER", "HELD", "COUNT")}
 MEMBERS = {
     "AXES": ("ActualPosition", "State", "SoftLimitEnable", "SoftLimitNegative", "SoftLimitPositive"),
+    "PICKPLACE": ("ActualPosition", "State"),
     "STATES": ("State", "AxisErrorID", "ErrorText"),
 }
 
@@ -182,6 +188,11 @@ def _element(r):
         r.fail("MIN must be smaller than MAX", word)
     if word.u in ("MOTOR", "CONVEYOR") and o.get("max", 1) <= 0:
         r.fail("MAX must be greater than 0", word)
+    if word.u == "PICKPLACE":
+        if len(e["names"]) != 2:
+            r.fail("PICKPLACE needs two axes: the one to the side, then the one up and down", word)
+        if o["depth"] <= 0 or o["size"] <= 0:
+            r.fail("DEPTH and SIZE must be greater than 0", word)
     if "count" in o and "max" not in o:
         r.fail(f"COUNT needs MAX, the number that fills the box, for example {kind.example}", word)
     if word.u == "AXES" and len(e["names"]) > 1 and o.keys() & {"target", "home", "points"}:
@@ -190,5 +201,5 @@ def _element(r):
         r.fail("SECONDS must be greater than 0", word)
     if not 0 <= o.get("decimals", 0) <= 9 or o.get("decimals", 0) % 1:
         r.fail("DECIMALS is a whole number from 0 to 9", word)
-    e["text"] = e["text"] or ("" if word.u in ("AXES", "TREND", "CONVEYOR") else e["names"][0])
+    e["text"] = e["text"] or ("" if word.u in ("AXES", "TREND", "CONVEYOR", "PICKPLACE") else e["names"][0])
     return e
