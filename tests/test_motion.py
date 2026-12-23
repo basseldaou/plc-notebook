@@ -401,8 +401,26 @@ END_PROGRAM""", verbose=False)
         p.set("PowerOn", True)
         p.scan()
         self.assertFalse(p.get("CanMove"))
+        press("TeachHome", wait=5)
+        self.assertEqual((p.get("HomePos"), p.get("Message")), (100.0, "Not saved. Press Find reference first"))
         press("DoHome")
         self.assertEqual((p.get("X.ActualPosition"), p.get("CanMove")), (50.0, True))
+        # teach while the axis still brakes after jogging: saved where it comes to rest
+        for name, target, text in (("TeachHome", "HomePos", "Home saved: "), ("TeachPoint[3]", "Points[3]", "P3 saved: ")):
+            press("JogRight", hold=50, wait=2)
+            self.assertNotEqual(p.get("X.ActualVelocity"), 0.0)
+            press(name, wait=30)
+            self.assertAlmostEqual(p.get(target), p.get("X.ActualPosition"), 1)
+            self.assertTrue(p.get("Message").startswith(text), p.get("Message"))
+        for _ in range(400):
+            p.scan()
+        self.assertEqual(p.get("Message"), "Ready")
+        press("DoAbs", wait=20)                      # not during a move to a position
+        before = p.get("HomePos")
+        press("TeachHome", wait=5)
+        self.assertEqual((p.get("HomePos"), p.get("Message")), (before, "Not saved. Wait until the axis stands still"))
+        press("DoHome")
+        press("DoHome")
         # jog in both directions, and out of both ends without an error
         self.assertAlmostEqual(press("JogRight", hold=100), 100.0)
         self.assertAlmostEqual(press("JogLeft", hold=50), 75.0)

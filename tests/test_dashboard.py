@@ -113,6 +113,18 @@ class Operation(unittest.TestCase):
         self.operate("BUTTON : Start;", clicks)
         self.assertEqual((self.value("count"), self.value("Start")), (1, False))
 
+    def test_clicks_are_not_lost_when_the_plc_is_late(self):
+        """Each cycle should take 10 ms, but the program needs much longer than a short click."""
+        slow = SOURCE.replace("edge(CLK", "FOR k := 1 TO 400000 DO ; END_FOR\nedge(CLK").replace(
+            "    count : INT;", "    count : INT;\n    k : DINT;")
+        self.client.call("download", name=self.plc, source=slow, origins=[], cycle_ms=10, program="PLC_PRG")
+        clicks = [dict(type="write", element=0, value=v) for v in (True, False)] * 3
+        self.operate("BUTTON : Start;", clicks, seconds=7)
+        info = self.client.call("values", name=self.plc, paths=[])["info"]
+        self.client.call("control", name=self.plc, action="stop")
+        self.assertGreater(info["max_us"], 50_000)
+        self.assertEqual((self.value("count"), self.value("Start")), (3, False))
+
     def test_closing_releases_a_pressed_button(self):
         self.operate("BUTTON : Start;", [dict(type="write", element=0, value=True)], leave=True)
         self.assertFalse(self.value("Start"))

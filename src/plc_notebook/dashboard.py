@@ -11,7 +11,8 @@ from .layout import KINDS, MEMBERS
 from .runtime import RuntimeFault
 
 POLL_S = 0.05
-MIN_PRESS_S = 0.05                                   # a short click still lasts at least two PLC cycles
+MIN_PRESS_S = 0.05                                   # shortest press of a button
+SEEN_CYCLES, SEEN_S = 2, 2.0                         # the PLC has seen a press after 2 cycles; longest wait for them
 MAX_POINTS = 16
 _NUMBERS = {*PRIM_INT, "REAL", "LREAL"}
 
@@ -37,6 +38,7 @@ class Dashboard(anywidget.AnyWidget):
         self.client, self.plc = client, plc
         self.tasks, self.queue = [], asyncio.Queue()
         self.pressed = {}                            # BUTTON -> time of the press
+        self.changed = {}                            # BUTTON -> cycle count at its last change
         self.actions = 0                             # counts writes, to recognize outdated values
         # Raises for wrong variables, before anything is displayed.
         self.paths, index = [], {}
@@ -127,13 +129,26 @@ class Dashboard(anywidget.AnyWidget):
             if value:
                 self.pressed[i] = time.monotonic()
             elif i in self.pressed:
-                info = await asyncio.to_thread(self.client.call, "values", name=self.plc, paths=[])
-                hold = max(MIN_PRESS_S, 2.5 * info["info"]["cycle_ms"] / 1000)
-                await asyncio.sleep(max(0.0, self.pressed[i] + hold - time.monotonic()))
+                await asyncio.sleep(max(0.0, self.pressed[i] + MIN_PRESS_S - time.monotonic()))
+            await self._seen(i)
         self.actions += 1
         await asyncio.to_thread(self.client.call, "write", name=self.plc, items=[[e["names"][0], text]])
-        if e["kind"] == "BUTTON" and not value:
-            self.pressed.pop(i, None)
+        if e["kind"] == "BUTTON":
+            self.changed[i] = (await self._info())["cycles"]
+            if not value:
+                self.pressed.pop(i, None)
+
+    async def _info(self):
+        return (await asyncio.to_thread(self.client.call, "values", name=self.plc, paths=[]))["info"]
+
+    async def _seen(self, i):
+        """Wait until the program has seen the last change of a button, also when the PLC is late."""
+        end = time.monotonic() + SEEN_S
+        while i in self.changed and time.monotonic() < end:
+            info = await self._info()
+            if info["state"] != "RUN" or not 0 <= info["cycles"] - self.changed[i] < SEEN_CYCLES:
+                break                                # seen, or a new program counts from 0 again
+            await asyncio.sleep(0.01)
 
     # -- live values -------------------------------------------------------------------
     def start(self):
