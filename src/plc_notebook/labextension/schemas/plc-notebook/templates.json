@@ -8,6 +8,20 @@
         "Alt T"
       ],
       "selector": ".plc-notebook-panel"
+    },
+    {
+      "command": "plc-notebook:open-statement-menu",
+      "keys": [
+        "Alt S"
+      ],
+      "selector": ".plc-notebook-panel"
+    },
+    {
+      "command": "plc-notebook:open-library-menu",
+      "keys": [
+        "Alt L"
+      ],
+      "selector": ".plc-notebook-panel"
     }
   ],
   "type": "object",

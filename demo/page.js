@@ -4,6 +4,9 @@ const $ = id => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
 const books = new Map();                 // name -> {data, node, tab, cells}
 const models = new Map();                // widget id -> Model
+const PANEL = { Run: "Starts the PLC. It repeats the program in every cycle.", Stop: "Stops the PLC. All values stay as they are.",
+  Step: "Runs exactly one cycle, to follow the program slowly.", Reset: "Sets all variables back to their first values.",
+  Write: "Writes the value into the variable at the left." };
 const modules = {};                      // widget file -> its module
 let open = null, active = null, busy = Promise.resolve(), nextCell = 0;
 
@@ -67,21 +70,27 @@ function markdown(source) {
 
 const WORDS = new Set(("PROGRAM END_PROGRAM FUNCTION_BLOCK END_FUNCTION_BLOCK FUNCTION END_FUNCTION INTERFACE END_INTERFACE METHOD END_METHOD PROPERTY " +
   "END_PROPERTY GET END_GET SET END_SET IMPLEMENTS TYPE END_TYPE VAR VAR_INPUT VAR_OUTPUT VAR_IN_OUT VAR_GLOBAL CONSTANT END_VAR AT ARRAY OF IF THEN ELSIF ELSE " +
-  "END_IF CASE END_CASE FOR TO BY DO END_FOR WHILE END_WHILE REPEAT UNTIL END_REPEAT EXIT RETURN AND OR XOR NOT MOD TRUE FALSE CONFIGURATION " +
+  "VAR_TEMP VAR_STAT RETAIN PERSISTENT CONTINUE PUBLIC PRIVATE PROTECTED INTERNAL USES END_IF CASE END_CASE FOR TO BY DO END_FOR WHILE END_WHILE REPEAT UNTIL END_REPEAT EXIT RETURN AND OR XOR NOT MOD TRUE FALSE CONFIGURATION " +
   "END_CONFIGURATION RESOURCE END_RESOURCE ON TASK WITH CONNECT RUN STOP STEP RESET SHOW TRACE DASHBOARD END_DASHBOARD GROUP END_GROUP BUTTON SWITCH LAMP " +
-  "VALUE INPUT SLIDER AXES STATES TREND").split(" "));
+  "VALUE INPUT SLIDER AXES STATES TREND MOTOR CONVEYOR").split(" "));
+const ELEMENTS = new Set("BUTTON SWITCH LAMP VALUE INPUT SLIDER AXES STATES TREND MOTOR CONVEYOR GROUP RUN STOP STEP RESET SHOW CONNECT".split(" "));   // often names, too
 const highlight = code => code.replace(/(\/\/[^\n]*|\(\*[\s\S]*?(?:\*\)|$))|('(?:\$.|[^'$\n])*'?)|(\bL?T(?:IME)?#[\w.]+|\b\d[\d._]*(?:E[+-]?\d+)?\b)|([A-Za-z_]\w*)|[&<>]/gi,
   (all, com, str, num, word) => com ? `<span class="com">${esc(com)}</span>` : str ? `<span class="str">${esc(str)}</span>`
-    : num ? `<span class="num">${num}</span>` : word ? (WORDS.has(word.toUpperCase()) ? `<span class="kw">${word}</span>` : word) : esc(all));
+    : num ? `<span class="num">${num}</span>` : word ? (WORDS.has(word.toUpperCase()) && !(ELEMENTS.has(word.toUpperCase()) && word !== word.toUpperCase()) ? `<span class="kw">${word}</span>` : word) : esc(all));
 
 // -- notebooks ------------------------------------------------------------------------------
+const cells = new WeakMap();             // node -> cell
+
 function codeCell(book, source) {
   const pre = el("pre", { ariaHidden: "true" }), area = el("textarea", { value: source, spellcheck: false, ariaLabel: "Structured Text", autocapitalize: "off" });
   area.setAttribute("autocomplete", "off");
   const count = el("span", { className: "count", textContent: "[ ]" }), out = el("div", { className: "out" });
-  const button = el("button", { type: "button", className: "run-cell", textContent: "Run", title: "Shift+Enter", disabled: !plc.ready });
-  const cell = { id: `cell-${++nextCell}`, book, area, count, out, button, source, views: [],
-    node: el("section", { className: "cell" }, el("div", { className: "head" }, button, count), el("div", { className: "code" }, pre, area), out) };
+  const button = el("button", { type: "button", className: "run-cell", textContent: "▶\uFE0E Run", disabled: !plc.ready });
+  const more = el("button", { type: "button", className: "add-below", textContent: "+ Add below" });
+  const cell = { id: `cell-${++nextCell}`, book, area, count, out, text: out, button, source,
+    node: el("section", { className: "cell" }, el("div", { className: "head" }, button, count, more), el("div", { className: "code" }, pre, area), out) };
+  cells.set(cell.node, cell);
+  more.onclick = () => addCell(cell.node);
   const paint = () => { pre.innerHTML = highlight(area.value) + "\n"; };
   cell.set = text => { area.value = text; paint(); };
   area.oninput = paint;
@@ -93,14 +102,46 @@ function codeCell(book, source) {
 }
 
 function fillBook(book) {
-  book.cells = [];
-  book.node.replaceChildren(...book.data.cells.map(c => {
-    if (c.type !== "code") { book.cells.push(null); return el("div", { className: "text", innerHTML: markdown(c.source) }); }
-    const cell = codeCell(book, c.source);
-    if (c.outputFirst) { cell.outputFirst = true; cell.node.prepend(cell.out); }
-    book.cells.push(cell);
-    return cell.node;
-  }));
+  const text = source => el("div", { className: "text", innerHTML: markdown(source) });
+  const nodes = [];
+  book.cells = book.data.cells.map((c, i) => {
+    const cell = c.type === "code" ? codeCell(book, c.source) : null;
+    if (!i) {                            // title, then the machine, then everything else
+      const at = c.source.indexOf("\n\n", c.source.indexOf("\n\n") + 2), rest = at < 0 ? "" : c.source.slice(at + 2);
+      nodes.push(text(at < 0 ? c.source : c.source.slice(0, at)), book.stage = el("section", { className: "stage", ariaLabel: "Machine" }), ...rest ? [text(rest)] : []);
+    } else nodes.push(cell?.node ?? text(c.source));
+    return cell;
+  });
+  const main = book.main = book.cells[book.data.stage];
+  main.text = el("div", { className: "out" });               // messages stay at the code
+  const up = el("button", { type: "button", className: "up", textContent: "↑ The dashboard is at the top" });
+  up.onclick = () => book.stage.scrollIntoView({ block: "start" });
+  main.out.replaceWith(main.text, up);
+  main.out.append(el("p", { className: "wait", textContent: "Starting the machine…" }));
+  book.stage.append(el("p", { className: "hint", innerHTML: `<b>Try it:</b> ${inline(book.data.hint)}` }), main.out);
+  const add = el("button", { type: "button", className: "add-end", textContent: "+ Add a cell for your own code" });
+  add.onclick = () => addCell(null);
+  book.node.replaceChildren(...nodes, add);
+}
+
+/** An empty cell for the visitor: below a node, or at the end. */
+function addCell(below, code = "") {
+  const cell = codeCell(open, ""), remove = el("button", { type: "button", className: "remove", textContent: "Delete" });
+  cell.own = true;
+  cell.area.placeholder = "Write Structured Text here, or choose a Template at the top.\nFor example:  SHOW Motor;";
+  remove.onclick = () => {
+    if (cell.area.value.trim() && !confirm("Delete this cell?")) return;
+    for (const m of [...models.values()]) if (m.node && cell.node.contains(m.node)) { models.delete(m.id); m.cleanup?.(); }
+    if (active === cell) active = null;
+    cell.node.remove();
+  };
+  cell.node.querySelector(".head").append(remove);
+  extra.set(cell.id, cell);
+  if (below) below.after(cell.node); else open.node.querySelector(".add-end").before(cell.node);
+  if (code) cell.set(code);
+  cell.area.focus({ preventScroll: true });
+  cell.node.scrollIntoView({ block: "center" });
+  return cell;
 }
 
 function show(name) {
@@ -111,20 +152,38 @@ function show(name) {
     b.node.hidden = b !== open;
     if (b === open) b.tab.setAttribute("aria-current", "page"); else b.tab.removeAttribute("aria-current");
   }
+  if (plc.ready) begin(open);
 }
+
+/** The machine of an example starts when its tab is opened for the first time. */
+function begin(book) {
+  return book.started ??= (async () => {
+    if (book.data.needs) {
+      const other = books.get(book.data.needs);
+      if (!other.cells) fillBook(other);
+      if (!other.started) status(`Starting the ${other.data.title} example first: this one works with its PLC…`);
+      await begin(other);
+    }
+    status("Starting the machine…");
+    await runAll(book);
+    status(READY);
+  })();
+}
+const READY = matchMedia("(pointer: coarse)").matches ? "Running. Change any code and press Run." : "Running. Change any code and press Run (Shift+Enter).";
 
 function run(cell) {
   busy = busy.then(async () => {
     if (!plc.ready || !cell.node.isConnected) return false;
     cell.count.textContent = "[*]";
     if (!cell.picture) cell.out.replaceChildren();
+    if (cell.text !== cell.out) cell.text.replaceChildren();
     try {
       const r = await plc.run(cell.book.data.name, cell.id, cell.area.value);
       cell.count.textContent = `[${r.count}]`;
       return r.ok;
     } catch (e) {
       cell.count.textContent = "[ ]";
-      cell.out.append(el("pre", { className: "bad", textContent: `The page failed: ${e.message}` }));
+      cell.text.append(el("pre", { className: "bad", textContent: `The page failed: ${e.message}` }));
       return false;
     }
   });
@@ -132,12 +191,12 @@ function run(cell) {
 }
 
 async function runAll(book, scroll) {
-  const order = (book.data.order ?? [...book.cells.keys()]).map(i => book.cells[i]).filter(Boolean);
+  const first = (book.data.order ?? []).map(i => book.cells[i]);
+  const order = [...first, ...[...book.node.querySelectorAll(".cell")].map(n => cells.get(n)).filter(c => !first.includes(c) && c.area.value.trim())];
   for (const cell of order) {
     if (!await run(cell)) { if (scroll) cell.node.scrollIntoView({ block: "center" }); return; }
   }
-  const board = book.node.querySelector(".plcd") ?? order.at(-1).out;
-  if (scroll) board.scrollIntoView({ block: "start" });
+  if (scroll) book.stage.scrollIntoView({ block: "start" });
 }
 
 // -- widgets --------------------------------------------------------------------------------
@@ -153,7 +212,7 @@ class Model {
 function control(d, model) {
   const v = d.values, node = {
     HTML: () => el("div", { className: "HTML" }),
-    Button: () => el("button", { type: "button", className: "control", textContent: v.description, onclick: () => model.send({ type: "click" }) }),
+    Button: () => el("button", { type: "button", className: "control", textContent: v.description, title: PANEL[v.description] ?? "", onclick: () => model.send({ type: "click" }) }),
     Dropdown: () => el("select", { className: "control", ariaLabel: v.description }),
     Text: () => el("input", { type: "text", className: "control", placeholder: v.placeholder, ariaLabel: "Value" }),
     Combobox: () => el("input", { type: "text", className: "control", placeholder: v.placeholder, ariaLabel: "Variable" })
@@ -195,11 +254,11 @@ const moduleOf = file => modules[file] ??= import(URL.createObjectURL(new Blob([
 // -- first picture: the dashboard is there at once, and what is pressed on it is carried out as soon as the PLC runs --
 async function drawFirstPicture() {
   const { widget, data: message } = data.first, handlers = [], node = el("div");
-  const cell = books.get(data.notebooks[0].name).cells.find(c => c?.outputFirst);
+  const cell = books.get(data.notebooks[0].name).main;
   cell.picture = { node, actions: [] };
   const module = await moduleOf(widget.code);
   if (!cell.picture) return;
-  cell.out.append(node);
+  cell.out.replaceChildren(node);
   cell.picture.cleanup = module.default.render({ el: node, model: { get: n => widget.values[n], on: (_, f) => handlers.push(f), off() {},
     send(content) {
       if (content.type !== "write") return;
@@ -228,7 +287,7 @@ async function takeOver(cell, d) {
 }
 
 const cellOf = m => books.get(m.notebook)?.cells?.find(c => c?.id === m.cell) ?? extra.get(m.cell);
-const extra = new Map();                 // cells added with a template
+const extra = new Map();                 // cells of the visitor
 
 function onPython(text) {
   const m = JSON.parse(text), model = models.get(m.widget);
@@ -244,55 +303,169 @@ function onPython(text) {
     model.cleanup?.();
     model.node?.remove();
   } else {
-    const out = cellOf(m).out;
-    if (m.kind === "html") out.append(el("div", { innerHTML: m.html }));
+    const { out, text } = cellOf(m);
+    if (m.kind === "html") text.append(el("div", { innerHTML: m.html }));
     else if (m.kind === "widget") {
       const place = el("div"), cell = cellOf(m);
       if (cell.picture) { takeOver(cell, m.widget); return; }
       out.append(place);
       view(m.widget).then(n => place.replaceWith(n));
     }
-    else out.append(el("pre", { textContent: m.text.trimEnd(), className: m.error ? "bad" : "" }));
+    else text.append(el("pre", { textContent: m.text.trimEnd(), className: m.error ? "bad" : "" }));
   }
 }
 
 // -- page -----------------------------------------------------------------------------------
 for (const b of data.notebooks) {
-  const book = { data: b, node: el("article", { hidden: true }), tab: el("button", { type: "button", textContent: b.title, onclick: () => show(b.name) }) };
+  const book = { data: b, node: el("article", { hidden: true }), tab: el("button", { type: "button", textContent: b.title, title: b.tip, onclick: () => show(b.name) }) };
   books.set(b.name, book);
   $("tabs").append(book.tab);
   $("books").append(book.node);
 }
-show(data.notebooks[0].name);
 
 $("all").onclick = () => runAll(open, true);
 $("restart").onclick = () => {
   const book = open;
-  if (book.cells?.some(c => c && c.area.value !== c.source) && !confirm("Discard your changes to this notebook?")) return;
+  const changed = book.cells?.some(c => c && c.area.value !== c.source) || [...book.node.querySelectorAll(".cell")].some(n => cells.get(n).own && cells.get(n).area.value.trim());
+  if (changed && !confirm("Discard your changes and your own cells in this example?")) return;
   busy = busy.then(() => { plc.restart(book.data.name); fillBook(book); });
+  book.started = null;
+  busy.then(() => begin(book));
 };
 
-data.templates.forEach((t, i) => $("template").append(el("option", { value: i, textContent: t.label.replace("&", "") })));
-$("template").onchange = e => {
-  const t = data.templates[e.target.value];
-  e.target.value = "";
-  if (!t) return;
+$("add").onclick = () => addCell(active?.book === open ? active.node : null);
+
+// -- templates ------------------------------------------------------------------------------
+const MEANING = { "Program": "The main code. The PLC runs it in every cycle.", "Function block": "A reusable part that remembers its values, like a timer.",
+  "Function": "Calculates one result. Remembers nothing.", "Interface": "Says what a function block must offer.",
+  "Interface property": "A value that a block offers, with GET and SET.", "Interface method": "An action that a block offers." };
+
+function insertTemplate(t) {
   const used = new Set([...open.node.querySelectorAll("textarea")].flatMap(a => a.value.toUpperCase().match(/[A-Z_]\w*/g) ?? []));
   let name = t.name;
   for (let i = 2; used.has(name.toUpperCase()); i++) name = t.name + i;
+  const code = t.code.replaceAll("${name}", name);
   let cell = active?.book === open ? active : null;
-  if (!cell || cell.area.value.trim()) {
-    const next = codeCell(open, "");
-    extra.set(next.id, next);
-    if (cell) cell.node.after(next.node); else open.node.append(next.node);
-    cell = next;
-  }
-  cell.set(t.code.replaceAll("${name}", name));
-  cell.area.focus();
-  const at = cell.area.value.indexOf(name);
+  if (cell && !cell.area.value.trim()) { cell.set(code); cell.area.focus(); } else cell = addCell(cell?.node ?? null, code);
+  const at = code.indexOf(name);
   cell.area.setSelectionRange(at, at + name.length);
+}
+
+const menu = $("menu"), items = data.templates.map(t => {
+  const [before, key, after] = /^(.*)&(.)(.*)$/.exec(t.label)?.slice(1) ?? ["", "", t.label], label = before + key + after;
+  const item = el("button", { type: "button", tabIndex: -1 }, el("b", {}, before, el("u", { textContent: key }), after), el("span", { textContent: MEANING[label] ?? "" }));
+  item.setAttribute("role", "menuitem");
+  item.onclick = () => { openMenu(false); insertTemplate(t); };
+  item.key = key.toLowerCase();
+  return item;
+});
+menu.append(...items);
+function openMenu(on) {
+  menu.hidden = !on;
+  $("template").setAttribute("aria-expanded", String(on));
+  if (on) { hideTip(); items[0].focus(); }
+}
+$("template").onclick = () => openMenu(menu.hidden);
+menu.onkeydown = e => {
+  const at = items.indexOf(document.activeElement), go = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: -1 }[e.key];
+  if (go !== undefined) items.at(go % items.length).focus();
+  else if (e.key === "Escape") { openMenu(false); $("template").focus(); }
+  else if (e.key === "Tab") { openMenu(false); return; }
+  else if (!e.altKey && !e.ctrlKey && items.some(i => i.key === e.key.toLowerCase())) items.find(i => i.key === e.key.toLowerCase()).click();
+  else return;
+  e.preventDefault();
 };
-addEventListener("keydown", e => { if (e.altKey && e.key.toLowerCase() === "t") { e.preventDefault(); $("template").focus(); try { $("template").showPicker(); } catch { /* the list is focused */ } } });
+addEventListener("pointerdown", e => { if (!e.target.closest(".drop")) openMenu(false); });
+addEventListener("keydown", e => { if (e.altKey && !e.ctrlKey && e.code === "KeyT") { e.preventDefault(); openMenu(true); } });
+
+// -- explanations ---------------------------------------------------------------------------
+const EXPLAIN = [                        // [selector, explanation, name in the help, key]
+  [".run-cell", "Runs this cell. A changed program is loaded into the PLC at once.", "▶\uFE0E Run", "Shift+Enter"],
+  [".count", "Shows in which order the cells ran. [*] means: running now.", "[ 1 ]"],
+  [".add-below", "Adds an empty cell below this one, for your own code.", "+ Add below"],
+  [".remove", "Removes this cell. Only your own cells can be removed.", "Delete"],
+  [".up", "Goes to the machine at the top.", ""],
+  [".add-end", "Adds an empty cell at the end, for your own code.", ""],
+  [".plcd-badge", "State of the virtual PLC. RUN: it repeats the program all the time. STOP: it waits. FAULT: the program made an error.", "RUN"]
+];
+const tip = $("tip");
+let tipTimer = 0;
+function explanation(node) {
+  if (node.title) {                      // one kind of explanation, not the browser's own as well
+    if (!node.textContent.trim() && !node.ariaLabel) node.ariaLabel = node.title;
+    node.dataset.tip = node.title;
+    node.removeAttribute("title");
+  }
+  const known = EXPLAIN.find(([s]) => node.matches(s));
+  return known ? [known[1], known[3]] : [node.dataset.tip, node.dataset.key];
+}
+const TIPS = ["[title]", "[data-tip]", ...EXPLAIN.map(e => e[0])].join();
+function showTip(node) {
+  const [text, key] = explanation(node), r = node.getBoundingClientRect();
+  if (!text || !node.isConnected || !r.width) return;
+  tip.replaceChildren(text, ...key ? [el("kbd", { textContent: key })] : []);
+  tip.hidden = false;
+  const below = r.bottom + tip.offsetHeight + 12 < innerHeight;
+  tip.style.top = `${below ? r.bottom + 8 : r.top - tip.offsetHeight - 8}px`;
+  tip.style.left = `${Math.max(8, Math.min(innerWidth - tip.offsetWidth - 8, r.left + r.width / 2 - tip.offsetWidth / 2))}px`;
+}
+function hideTip() { clearTimeout(tipTimer); tip.hidden = true; }
+document.addEventListener("pointerover", e => {
+  if (e.pointerType === "touch") return;
+  hideTip();
+  const node = e.target.closest?.(TIPS);
+  if (node) { explanation(node); tipTimer = setTimeout(showTip, 350, node); }
+});
+document.addEventListener("focusin", e => { const node = e.target.closest?.(TIPS); hideTip(); if (node?.matches(":focus-visible")) showTip(node); });
+for (const name of ["focusout", "pointerdown", "keydown"]) document.addEventListener(name, hideTip, true);
+addEventListener("scroll", hideTip, { passive: true, capture: true });
+
+$("what").onclick = () => {
+  const entry = (name, text, key) => [el("dt", { textContent: name }), el("dd", {}, text, ...key ? [" ", el("kbd", { textContent: key })] : [])];
+  $("help").querySelector("dl").replaceChildren(
+    ...[...document.querySelectorAll(".bar [data-tip]")].flatMap(b => entry(b.textContent.replace("▾", "").trim(), b.dataset.tip, b.dataset.key)),
+    ...EXPLAIN.filter(e => e[2]).flatMap(([, text, name, key]) => entry(name, text, key)));
+  $("help").showModal();
+};
+
+// -- tour -----------------------------------------------------------------------------------
+const TOUR = [
+  [() => open.stage, "**This is the machine.** Press its buttons: a virtual PLC runs behind them, here in your browser."],
+  [() => (open.cells.find(c => c?.area.value.startsWith("PROGRAM")) ?? open.main).node, "**This is its program.** Change something, for example a number, then press **Run** above the code. The machine changes at once."],
+  [() => $("all"), "**Run all** runs every cell of the example again, from top to bottom. **Start over** brings back the original."],
+  [() => $("add"), "**Add cell** gives you an empty cell for your own code. **Template** fills it with a ready-made pattern."],
+  [() => $("tabs"), "**Every tab is another machine:** a conveyor, two axes that move together, a gripper and more. **Try it yourself** is your playground."],
+  [() => $("what"), "**Help** explains every button. You can also rest the mouse on anything to see what it does. Have fun!"]
+];
+let stop = -1;
+function moveRing() {
+  if (stop < 0) return;
+  const r = TOUR[stop][0]().getBoundingClientRect(), s = $("ring").style;
+  Object.assign(s, { left: `${r.left - 6}px`, top: `${r.top - 6}px`, width: `${r.width + 12}px`, height: `${r.height + 12}px` });
+}
+function tour(n) {
+  stop = n >= 0 && n < TOUR.length ? n : -1;
+  $("ring").hidden = $("guide").hidden = stop < 0;
+  if (stop < 0) { $("tour").focus({ preventScroll: true }); return; }
+  const [target, text] = TOUR[stop], node = target();
+  if (getComputedStyle(node.parentElement).position !== "sticky") {
+    const top = node.getBoundingClientRect().top + scrollY - (getComputedStyle(document.querySelector(".bar")).position === "sticky" && node !== $("tabs") ? 90 : 40);
+    scrollTo({ top });
+  }
+  $("guide").querySelector("p").innerHTML = inline(text);
+  $("guide").querySelector("span").textContent = `${stop + 1} of ${TOUR.length}`;
+  $("back").disabled = !stop;
+  $("next").textContent = stop === TOUR.length - 1 ? "Done" : "Next";
+  moveRing();
+  $("next").focus({ preventScroll: true });
+}
+$("tour").onclick = () => tour(0);
+$("next").onclick = () => tour(stop + 1);
+$("back").onclick = () => tour(stop - 1);
+$("end").onclick = () => tour(-1);
+addEventListener("keydown", e => { if (e.key === "Escape" && stop >= 0) tour(-1); });
+addEventListener("scroll", moveRing, { passive: true });
+addEventListener("resize", moveRing);
 
 function theme(dark) {
   document.body.dataset.jpThemeLight = String(!dark);
@@ -304,10 +477,14 @@ $("theme").onclick = () => theme(document.body.dataset.jpThemeLight === "true");
 async function ready() {
   document.querySelectorAll("button:disabled").forEach(b => { if (b.matches(".run-cell, #all, #restart")) b.disabled = false; });
   const book = books.get(data.notebooks[0].name), order = book.data.order.map(i => book.cells[i]);
-  for (const cell of order.slice(0, 3)) await run(cell);          // configuration, program, dashboard
-  status(matchMedia("(pointer: coarse)").matches ? "Ready. Change any code and press Run." : "Ready. Change any code and press Run (Shift+Enter).");
-  performance.mark("ready");
-  for (const cell of order.slice(3)) await run(cell);
+  book.started = (async () => {
+    for (const cell of order.slice(0, 3)) await run(cell);        // configuration, program, dashboard
+    status(READY);
+    performance.mark("ready");
+    for (const cell of order.slice(3)) await run(cell);
+  })();
+  if (open !== book) begin(open);
 }
 
+show(data.notebooks[0].name);
 drawFirstPicture();

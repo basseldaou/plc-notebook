@@ -10,18 +10,38 @@ a { color: var(--accent); }
 .top { display: flex; gap: 20px; align-items: flex-start; justify-content: space-between; padding: 24px 0 14px; }
 .top h1 { font-size: 28px; line-height: 1.2; margin: 0 0 6px; text-wrap: balance; }
 .top p { margin: 0; max-width: 66ch; color: var(--dim); }
-.top button, .bar button, .bar select, .cell .run-cell, .control { font: 14px/1.2 system-ui, sans-serif; color: var(--text); background: var(--field); border: 1px solid var(--line); border-radius: 4px; padding: 7px 12px; }
-.top button, .bar button, .bar select, .cell .run-cell { cursor: pointer; }
+.top button, .bar button, .cell button, .stage .hint button, .add-end, dialog button, #guide button, .control { font: 14px/1.2 system-ui, sans-serif; color: var(--text); background: var(--field); border: 1px solid var(--line); border-radius: 4px; padding: 7px 12px; }
+.top button, .bar button, .cell button, .add-end, dialog button, #guide button { cursor: pointer; }
 button:disabled { cursor: default !important; opacity: .5; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 #tabs { display: flex; flex-wrap: wrap; gap: 4px 18px; border-bottom: 1px solid var(--line); }
 #tabs button { font: 15px system-ui, sans-serif; color: var(--dim); background: none; border: 0; border-bottom: 3px solid transparent; padding: 8px 0 6px; cursor: pointer; }
 #tabs button[aria-current=page] { color: var(--text); border-color: var(--accent); font-weight: 600; }
 .bar { position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 10px 0; background: var(--bg); }
-.bar .primary { background: #1f6fc9; border-color: #1f6fc9; color: #fff; font-weight: 600; }
+.bar .primary, .top .primary, dialog .primary, #guide .primary { background: #1f6fc9; border-color: #1f6fc9; color: #fff; font-weight: 600; }
 #status { color: var(--dim); font-size: 14px; }
 #status.bad { color: var(--bad); }
-.cell > .out:first-child { min-height: 460px; margin-bottom: 14px; }
+.top .new { margin-top: 10px; color: var(--text); }
+.stage { scroll-margin-top: 60px; margin: 12px 0 26px; } .stage > .out { min-height: 460px; }
+.stage .hint { margin: 0; padding: 8px 12px; border-left: 4px solid var(--accent); background: var(--field); } .wait { color: var(--dim); }
+.drop { position: relative; }
+#menu { position: absolute; top: calc(100% + 4px); left: 0; z-index: 8; width: 330px; max-width: calc(100vw - 24px); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 4px; box-shadow: 0 6px 20px #0003; }
+#menu button { display: block; width: 100%; text-align: left; border: 0; background: none; padding: 7px 10px; }
+#menu button:hover, #menu button:focus { background: var(--field); } #menu b, #menu span { display: block; } #menu span { color: var(--dim); font-size: 13px; margin-top: 2px; }
+#menu u { text-underline-offset: 2px; }
+[hidden] { display: none !important; }
+#tip { position: fixed; z-index: 30; max-width: 280px; padding: 7px 10px; border-radius: 5px; background: var(--text); color: var(--bg); font-size: 14px; line-height: 1.4; pointer-events: none; }
+kbd { font: 12px var(--jp-code-font-family); border: 1px solid; border-radius: 3px; padding: 0 5px; margin-left: 8px; white-space: nowrap; }
+dialog { max-width: 560px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--text); } dialog h2 { margin: 0 0 10px; }
+dialog::backdrop { background: #0008; } dl { margin: 0 0 16px; } dt { font-weight: 600; } dd { margin: 0 0 9px; color: var(--dim); }
+#ring { position: fixed; z-index: 20; border: 3px solid var(--accent); border-radius: 8px; box-shadow: 0 0 0 200vmax #0007; pointer-events: none; }
+#guide { position: fixed; z-index: 21; left: 50%; bottom: 20px; transform: translateX(-50%); width: min(460px, calc(100vw - 56px)); padding: 14px 16px; border-radius: 8px; background: var(--bg); border: 1px solid var(--line); box-shadow: 0 6px 24px #0006; }
+#guide p { margin: 0 0 12px; } #guide div { display: flex; gap: 8px; align-items: center; } #guide span { margin-right: auto; color: var(--dim); font-size: 14px; }
+.add-end { display: block; width: 100%; margin: 20px 0; padding: 14px !important; border-style: dashed !important; background: none !important; }
+.add-end:hover, .bar button:hover:enabled, .cell button:hover:enabled { border-color: var(--accent); }
+.cell .add-below { margin-left: auto; } .cell .head .add-below, .cell .head .remove { background: none; border-color: transparent; color: var(--dim); padding: 4px 8px; }
+.cell .up { margin-top: 8px; background: none; border: 0; padding: 4px 0; color: var(--accent); }
+.code textarea::placeholder { color: var(--dim); }
 .text { max-width: 72ch; }
 .text h2 { font-size: 23px; line-height: 1.25; margin: 14px 0 6px; } .text h3 { font-size: 19px; margin: 26px 0 4px; } .text h4 { font-size: 16px; margin: 20px 0 4px; }
 .text p, .text ul, .text ol { margin: 6px 0 10px; }
@@ -33,22 +53,23 @@ button:disabled { cursor: default !important; opacity: .5; }
 .code { display: grid; max-height: 400px; overflow: auto; background: var(--field); border: 1px solid var(--line); border-radius: 4px; }
 .code:focus-within { border-color: var(--accent); }
 .code pre, .code textarea { grid-area: 1 / 1; margin: 0; padding: 10px 12px; border: 0; font: 13.5px/1.5 var(--jp-code-font-family); white-space: pre; tab-size: 4; letter-spacing: 0; box-sizing: border-box; min-width: 100%; }
-.code pre { pointer-events: none; }
+.code pre { pointer-events: none; min-height: 60px; }
 .code textarea { width: 100%; height: 100%; resize: none; overflow: hidden; background: none; color: transparent; caret-color: var(--text); outline: 0; }
 .kw { color: var(--kw); font-weight: 600; } .com { color: var(--com); font-style: italic; } .str { color: var(--str); } .num { color: var(--num); }
-.out, .plcd { scroll-margin-top: 110px; }
+.out { scroll-margin-top: 110px; }
 .out { overflow-x: auto; } .out > * { margin: 8px 0; }
 .out pre { font: 13.5px/1.45 var(--jp-code-font-family); white-space: pre-wrap; } .out pre.bad { color: var(--bad); }
 .HBox { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0; align-items: center; } .control { box-sizing: border-box; max-width: 100%; }
 .HTML { font-size: 14px; }
 footer { margin-top: 40px; border-top: 1px solid var(--line); padding-top: 10px; color: var(--dim); font-size: 14px; } footer p { max-width: 80ch; }
 @media (max-width: 760px) {
+  .bar { position: relative; } .drop { position: static; } #menu { right: 0; width: auto; }
   #tabs { flex-wrap: nowrap; overflow-x: auto; margin: 0 -12px; padding: 0 12px; scrollbar-width: none; }
   #tabs button { flex: none; }
 }
 /* Fingers need larger targets, and phones zoom into fields with small letters. */
 @media (pointer: coarse) {
-  #tabs button { min-height: 44px; } .top button, .bar button, .bar select, .cell .run-cell, .control { min-height: 40px; font-size: 16px; }
+  #tabs button { min-height: 44px; } .top button, .bar button, .cell button, .add-end, dialog button, #guide button, .control { min-height: 40px; font-size: 16px; }
   .cell .run-cell { padding: 4px 18px; } .code pre, .code textarea { font-size: 16px; }
   .plct label { min-height: 36px; } .plct input { width: 22px !important; height: 22px !important; }
   .plcv-bar button, .plcv-bar select, .plcv-bar input { height: 40px !important; font-size: 16px !important; min-width: 40px !important; }

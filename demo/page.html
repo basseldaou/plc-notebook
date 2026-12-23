@@ -17,17 +17,25 @@
   <div>
     <h1>A virtual PLC in your browser</h1>
     <p>This is <a href="https://github.com/basseldaou/plc-notebook">plc-notebook</a> without Jupyter: write Structured Text, run it, watch every signal and operate the machine. Nothing to install.</p>
+    <p class="new">New here? <button type="button" id="tour" class="primary" data-tip="Shows the page in six short steps.">Take the 1-minute tour</button></p>
   </div>
-  <button type="button" id="theme">Dark</button>
+  <button type="button" id="theme" data-tip="Changes between a light and a dark page.">Dark</button>
 </header>
 <nav id="tabs" aria-label="Example notebooks"></nav>
 <div class="bar">
-  <button type="button" id="all" class="primary" disabled>Run all</button>
-  <button type="button" id="restart" disabled>Start over</button>
-  <select id="template" aria-label="Insert a template (Alt+T)" title="Insert a Structured Text template (Alt+T)"><option value="">Template</option></select>
+  <button type="button" id="all" class="primary" disabled data-tip="Runs all cells of this example from top to bottom. The machine then works with your changes.">&#9654;&#xFE0E; Run all</button>
+  <button type="button" id="add" data-tip="Adds an empty cell for your own code, below the cell you worked in.">+ Add cell</button>
+  <span class="drop"><button type="button" id="template" aria-haspopup="menu" aria-expanded="false" data-key="Alt+T" data-tip="Inserts ready-made code to fill in, such as a PROGRAM or a FUNCTION_BLOCK.">Template &#9662;</button>
+  <span id="menu" role="menu" aria-label="Templates" hidden></span></span>
+  <button type="button" id="restart" disabled data-tip="Brings back the original example, removes your changes and starts the machine again.">&#8634; Start over</button>
+  <button type="button" id="what" data-tip="Explains every button on this page.">? Help</button>
   <span id="status" role="status">Loading the virtual PLC…</span>
 </div>
 <main id="books"></main>
+<div id="tip" role="tooltip" hidden></div>
+<dialog id="help" aria-labelledby="help-title"><h2 id="help-title">What is what?</h2><dl></dl><form method="dialog"><button type="submit" class="primary">Close</button></form></dialog>
+<div id="ring" hidden></div>
+<section id="guide" role="dialog" aria-label="Tour" hidden><p></p><div><span></span><button type="button" id="back">Back</button><button type="button" id="next" class="primary">Next</button><button type="button" id="end">Close</button></div></section>
 <footer>
   <p>The page runs the same PLC, dashboard and signal viewer as the Jupyter version. Your code stays in this browser and is not saved. For simulation, training and testing only, not for controlling a machine.</p>
   <p>Copyright (C) 2026 Bassel Daou. Licence: <a href="https://github.com/basseldaou/plc-notebook/blob/main/LICENSE">AGPL-3.0</a>, without any warranty. <a href="https://github.com/basseldaou/plc-notebook">Source code and installation</a>. Python in the browser by <a href="https://pyodide.org">Pyodide</a>. Contains parts of the Python library, Copyright (C) Python Software Foundation, under the <a href="https://docs.python.org/3.13/license.html">PSF licence</a>.</p>

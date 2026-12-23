@@ -1,4 +1,5 @@
 """The virtual PLC: scan cycle on a simulated clock with an I/O process image."""
+import copy
 import html
 import re
 
@@ -62,6 +63,23 @@ class VirtualPLC:
         self.trace = {"t": [], **{n: [] for n in self._watch}}
         self._getters = {n: self._make_getter(n) for n in self._watch}
         return self
+
+    def _retain(self):
+        """{(program or "", name, type): (owner, attribute)} of all RETAIN variables with plain values."""
+        def plain(t):
+            return t[0] == "prim" or t[0] == "array" and plain(t[3])
+        groups = [("", self.G, self.info["globals"].values())]
+        groups += [(p.name, self.progs[p.name], p.syms.values()) for p in self.info["pous"] if p.name in self.progs]
+        return {(n, s.name, s.type): (obj, s.py) for n, obj, syms in groups for s in syms if s.retain and plain(s.type)}
+
+    def retained(self):
+        return {k: copy.deepcopy(getattr(obj, attr)) for k, (obj, attr) in self._retain().items()}
+
+    def restore(self, values):
+        """Give RETAIN variables their old values back, if name and type are still the same."""
+        for k, (obj, attr) in self._retain().items():
+            if k in values:
+                setattr(obj, attr, copy.deepcopy(values[k]))
 
     def summary(self):
         ins = [b for b in self._binds if b[4] == "I"]

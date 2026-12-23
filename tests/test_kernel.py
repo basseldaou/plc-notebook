@@ -161,6 +161,24 @@ class KernelTest(unittest.TestCase):
                               ("DASHBOARD 'x'\nLAMP : Motor\nEND_DASHBOARD", "Expected ';'")):
             self.assertIn(message, first.run(code)[1])
 
+    def test_library_channel(self):
+        nb = Notebook()
+        self.addCleanup(nb.close)
+
+        def send(kind, **content):
+            nb.kc.shell_channel.send(nb.kc.session.msg(kind, dict(content, comm_id="lib")))
+        send("comm_open", target_name="plc-library", data={})
+        for request, key in ((dict(id=1, op="list"), "result"), (dict(id=2, op="nonsense"), "error")):
+            send("comm_msg", data=request)
+            while True:
+                msg = nb.kc.get_iopub_msg(timeout=20)
+                if msg["msg_type"] == "comm_msg":
+                    break
+            answer = msg["content"]["data"]
+            self.assertEqual(answer["id"], request["id"])
+            self.assertIn(key, answer)
+        self.assertIn("LIMIT", nb.kc.complete("LIM", 3, reply=True, timeout=10)["content"]["matches"])
+
     def test_example_notebooks_run(self):
         for path in sorted((helpers.ROOT / "notebooks").glob("0*_*.ipynb")):
             with self.subTest(path.name):
@@ -168,7 +186,7 @@ class KernelTest(unittest.TestCase):
                 nbformat.validate(nb)
                 km = KernelManager(kernel_name="plc-st",
                                    kernel_spec_manager=KernelSpecManager(kernel_dirs=[_specs.name]))
-                NotebookClient(nb, km=km, timeout=40).execute()
+                NotebookClient(nb, km=km, timeout=40, resources={"metadata": {"path": str(path.parent)}}).execute()
                 shown = "\n".join(o["data"].get("text/plain", "") for c in nb.cells for o in c.get("outputs", [])
                                   if o["output_type"] == "display_data")
                 if path.name.startswith("01"):

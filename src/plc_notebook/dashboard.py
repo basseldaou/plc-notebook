@@ -12,6 +12,7 @@ from .runtime import RuntimeFault
 
 POLL_S = 0.05
 MIN_PRESS_S = 0.05                                   # a short click still lasts at least two PLC cycles
+MAX_POINTS = 16
 _NUMBERS = {*PRIM_INT, "REAL", "LREAL"}
 
 
@@ -20,6 +21,8 @@ def _fits(needs, ts):
         return ts == "FB:AXIS_REF"
     if needs == "number":
         return ts in _NUMBERS
+    if needs == "motor":
+        return ts == "BOOL" or ts in _NUMBERS
     if needs == "BOOL":
         return ts == "BOOL"
     return bool(ts) and not ts.startswith(("FB:", "ITF:", "ARRAY"))
@@ -49,9 +52,13 @@ class Dashboard(anywidget.AnyWidget):
         for e in layout.elements:
             self._check(e, e["names"], KINDS[e["kind"]].needs)
             out = dict(kind=e["kind"], text=e["text"], names=e["names"], options=dict(e["options"]))
-            if "enable" in out["options"]:
-                self._check(e, [out["options"]["enable"]], "BOOL")
-                out["options"]["enable"] = ref(out["options"]["enable"])
+            for option, kind in KINDS[e["kind"]].options.items():
+                if kind in ("variable", "signal") and option.lower() in out["options"]:
+                    path = out["options"][option.lower()]
+                    self._check(e, [path], "BOOL" if kind == "variable" else "number")
+                    out["options"][option.lower()] = ref(path)
+            if "points" in out["options"]:
+                out["options"]["points"] = [[i, ref(p)] for i, p in self._points(e, out["options"]["points"])]
             members = MEMBERS.get(e["kind"])
             out["refs"] = [[ref(f"{n}.{m}") for m in members] if members else ref(n) for n in e["names"]]
             self.elements.append(out)
@@ -60,6 +67,20 @@ class Dashboard(anywidget.AnyWidget):
         super().__init__(layout_data=dict(title=layout.title, plc=plc, groups=groups, elements=self.elements))
         self.on_msg(self._on_message)
 
+    def _points(self, e, path):
+        """[(index, "Points[1]"), ...] of an array of numbers"""
+        try:
+            ts, _, text = self.client.call("values", name=self.plc, paths=[path])["rows"][0]
+        except RuntimeFault as err:
+            raise RuntimeFault(f"DASHBOARD line {e['line']}: {err}") from None
+        bounds, _, element = text.partition(" ")
+        if ts != "ARRAY" or element not in _NUMBERS:
+            raise RuntimeFault(f"DASHBOARD line {e['line']}: {path} must be an ARRAY of numbers")
+        first, last = map(int, bounds.split(".."))
+        if last - first >= MAX_POINTS:
+            raise RuntimeFault(f"DASHBOARD line {e['line']}: POINTS shows at most {MAX_POINTS} positions")
+        return [(i, f"{path}[{i}]") for i in range(first, last + 1)]
+
     def _check(self, e, names, needs):
         for n in names:
             try:
@@ -67,7 +88,8 @@ class Dashboard(anywidget.AnyWidget):
             except RuntimeFault as err:
                 raise RuntimeFault(f"DASHBOARD line {e['line']}: {err}") from None
             if not _fits(needs, ts):
-                what = {"number": "a number", "value": "a single value, not a block or an array"}.get(needs, f"of type {needs}")
+                what = {"number": "a number", "value": "a single value, not a block or an array",
+                        "motor": "a BOOL or a number"}.get(needs, f"of type {needs}")
                 raise RuntimeFault(f"DASHBOARD line {e['line']}: {n} must be {what}, but it is {ts.split(':')[-1]}")
 
     # -- operator actions --------------------------------------------------------------

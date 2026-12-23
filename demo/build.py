@@ -40,10 +40,25 @@ STUBS = {
     "zipfile/__init__.pyc": "class ZipFile: pass\nclass BadZipFile(Exception): pass",
 }
 
-TITLES = {"08_motion_dashboard": "Two axes in sync", "01_conveyor": "Conveyor",
-          "02_operator": "Operator", "03_interfaces": "Interfaces",
-          "04_motion_single_axis": "One axis", "05_motion_blending": "Blending", "06_motion_gear_and_cam": "Gear and cam",
-          "07_motion_pick_and_place": "Pick and place"}
+# name: (tab, what it shows, what to try first)
+EXAMPLES = {
+    "01_conveyor": ("Conveyor", "A belt fills a box with three bottles. A photo-eye counts them.",
+                    "Press **Stop, new box**, then **Start**. After 3 s the bottles come. The third one stops the belt."),
+    "02_operator": ("Operator", "A second screen for the conveyor: two notebooks work with the same PLC.",
+                    "This screen operates the PLC of the Conveyor example. Press **Stop, new box**, then **Start**."),
+    "08_motion_dashboard": ("Two axes in sync", "Two drives move one gantry together.",
+                            "Switch on **Power**. Then press **Home**, **Couple** and **Start**, one after the other."),
+    "03_interfaces": ("Interfaces", "One program works with two kinds of drive.",
+                      "Enter a target and press **Start**: the motor speeds up gradually. Switch **Ramp drive** off and try again: now it jumps."),
+    "04_motion_single_axis": ("One axis", "Jog, position and teach a single axis.",
+                              "Switch on **Power** and press **Find reference**. Then hold **Jog +**, or press **Go to P1**."),
+    "05_motion_blending": ("Blending", "How one move passes into the next.",
+                           "Press **Back** and wait. Then press **Start** and watch the curve. Try the mode `mcBlendingHigh` as well."),
+    "06_motion_gear_and_cam": ("Gear and cam", "Axes follow each other without a shaft between them.",
+                               "Switch on **Turn shaft** and **Couple roller**, then press **Couple bar**."),
+    "07_motion_pick_and_place": ("Pick and place", "A gripper carries parts in an endless sequence.",
+                                 "The gripper works by itself. Switch **Automatic** off: it finishes its part and waits."),
+}
 
 
 def read(path):
@@ -55,9 +70,8 @@ def motor_notebook():
     blocks = re.findall(r"```pascal\n(.*?)```", read(ROOT / "docs" / "create-a-dashboard.md"), re.S)
     text = lambda s: dict(type="markdown", source=s)                                  # noqa: E731
     code = lambda s: dict(type="code", source=s.rstrip())                             # noqa: E731
-    return [text("# Motor with a dashboard\n\nEverything below is Structured Text and runs in your browser. "
-                 "Press **Start**, then move the slider."),
-            dict(code(blocks[4]), outputFirst=True),
+    return [text("# Motor with a dashboard\n\nEverything on this page is Structured Text, the language of PLCs. It runs in your browser."),
+            code(blocks[4]),
             text("## The program behind it\n\nChange something and press **Run**. The motor latches on Start. "
                  "The actual speed follows the set speed."),
             code(blocks[0]), code(blocks[1]),
@@ -69,22 +83,48 @@ def motor_notebook():
 
 
 def tab_names(text):
-    """The page has tabs where Jupyter has files."""
-    return re.sub(r"`(\d\d_\w+)\.ipynb`", lambda m: f"**{TITLES[m[1]]}**", text)
+    """The page has tabs where Jupyter has files, and shows the dashboard at the top."""
+    text = text.replace("**Run all cells** (*Run > Run All Cells*), then operate the machine in the dashboard at the end. It is",
+                        "Operate the machine in the dashboard. It is")
+    text = text.replace("Run `01_conveyor.ipynb` first and leave it open. ", "`01_conveyor.ipynb` is already running. ")
+    text = text.replace(" Run the cells from top to bottom, then open", " Afterwards open").replace(" Run the cells from top to bottom.", "")
+    return re.sub(r"`(\d\d_\w+)\.ipynb`", lambda m: f"**{EXAMPLES[m[1]][0]}**", text)
+
+
+def own_notebook():
+    text = lambda s: dict(type="markdown", source=s)                                  # noqa: E731
+    code = lambda s: dict(type="code", source=s)                                      # noqa: E731
+    return [text("# Try it yourself\n\nThis small program is yours: a staircase light. Change it, or add your own cells."),
+            text("## 1. Change the time\n\nReplace `T#3s` with `T#10s` and press **Run**. The light now stays on longer."),
+            code("PROGRAM PLC_PRG\nVAR\n    Button : BOOL;\n    Light  : BOOL;\n    timer  : TP;                    // a pulse of fixed length\nEND_VAR\n\n"
+                 "timer(IN := Button, PT := T#3s);\nLight := timer.Q;\nEND_PROGRAM"),
+            text("## 2. Change the dashboard\n\nReplace `YELLOW` with `BLUE`, or add a line such as "
+                 "`LAMP 'Dark' : Button;` before `END_GROUP`. Then press **Run**."),
+            code("RUN;\n\nDASHBOARD 'Staircase light'\n  GROUP 'Operation'\n    BUTTON 'Press me'   : Button (COLOR := GREEN);\n  END_GROUP\n\n"
+                 "  GROUP 'Staircase'\n    LAMP   'Light'      : Light (COLOR := YELLOW);\n    VALUE  'Time on'    : timer.ET;\n  END_GROUP\nEND_DASHBOARD"),
+            text("## 3. Add your own cell\n\nPress **Add a cell** below, or choose something from **Template** at the top. "
+                 "For a start, type `SHOW Light, timer.ET;` and press **Run**.")]
 
 
 def notebooks():
-    out = [dict(name="motor", title="Motor", cells=motor_notebook(), order=[3, 4, 1, 6, 8])]
-    for name, title in TITLES.items():
+    """stage: the cell whose dashboard stands at the top. needs: a notebook that must run before."""
+    def book(name, title, tip, hint, cells, **more):
+        stage = max(i for i, c in enumerate(cells) if c["type"] == "code" and "END_DASHBOARD" in c["source"])
+        return dict(name=name, title=title, tip=tip, hint=hint, cells=cells, stage=stage, **more)
+    out = [book("motor", "Motor", "Start a motor and set its speed.", "Press **Start**. Then move the slider: the motor follows.",
+                motor_notebook(), order=[3, 4, 1, 6, 8]),
+           book("sandbox", "Try it yourself", "An example to change, and room for your own cells.",
+                "Press **Press me**. The light goes on for 3 s.", own_notebook())]
+    for name, (title, tip, hint) in EXAMPLES.items():
         cells = json.loads(read(ROOT / "notebooks" / f"{name}.ipynb"))["cells"]
-        out.append(dict(name=name, title=title, cells=[dict(type=c["cell_type"], source=tab_names("".join(c["source"])))
-                                                       for c in cells]))
+        out.append(book(name, title, tip, hint, [dict(type=c["cell_type"], source=tab_names("".join(c["source"]))) for c in cells],
+                        **({"needs": "01_conveyor"} if name == "02_operator" else {})))
     return out
 
 
 def package_files():
     files = {f"plc_notebook/{p.relative_to(PACKAGE).as_posix()}": read(p) for p in sorted(PACKAGE.rglob("*.py"))
-             if p.name not in ("__main__.py", "client.py")}
+             if p.name not in ("__main__.py", "client.py", "catalog.py", "librarian.py")}
     return dict(files, **{"browser.py": read(DEMO / "browser.py")})
 
 

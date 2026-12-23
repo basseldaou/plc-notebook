@@ -76,6 +76,8 @@
 .plcd svg .rail { fill: var(--plcd-line); }
 .plcd svg .wheel { fill: var(--plcd-dim); }
 .plcd svg .limit { stroke: var(--plcd-red); stroke-width: 2; stroke-dasharray: 4 3; fill: none; }
+.plcd svg .mark text { font-size: 12px; font-weight: 600; paint-order: stroke; stroke: var(--plcd-card, transparent); stroke-width: 3px; }
+.plcd svg .mark.point path { fill: var(--plcd-dim); } .plcd svg .mark.home path { fill: var(--plcd-green); } .plcd svg .mark.target path { fill: var(--plcd-red); }
 .plcd svg .beam { stroke: var(--plcd-text); stroke-width: 9; stroke-linecap: round; opacity: .75; }
 .plcd svg .car.bad rect { fill: var(--plcd-red); }
 .plcd svg .car.outside { opacity: .4; }
@@ -96,3 +98,25 @@
 .plcd .edge.hot { stroke: var(--plcd-now); stroke-width: 3; opacity: 1; }
 .plcd .tip { fill: var(--plcd-dim); } .plcd .tip.hot { fill: var(--plcd-now); }
 .plcd-axis-error { color: var(--plcd-red); font-weight: 600; min-height: 20px; }
+
+.plcd-motor { max-width: 300px; margin: 0 auto; }
+.plcd svg .steel { fill: var(--plcd-key); stroke: var(--plcd-dim); stroke-width: 1.3; }
+.plcd svg .hole { fill: var(--plcd-bg); stroke: var(--plcd-dim); stroke-width: 1.3; }
+.plcd svg .blade { fill: var(--plcd-dim); opacity: .75; }
+.plcd svg.turns .blade { fill: var(--plcd-1); opacity: .8; }
+.plcd svg .blade.first, .plcd svg.turns .blade.first { fill: var(--plcd-2); opacity: 1; }
+.plcd svg .hub { fill: var(--plcd-text); }
+.plcd svg .belt { fill: var(--plcd-key); stroke: var(--plcd-text); stroke-width: 3; }
+.plcd svg .tread { stroke: var(--plcd-2); stroke-width: 3; stroke-dasharray: 8 16; }
+.plcd svg .spoke { stroke: var(--plcd-dim); stroke-width: 2; }
+.plcd svg .leg { stroke: var(--plcd-dim); stroke-width: 3; fill: none; }
+.plcd svg .eye { fill: var(--plcd-key); stroke: var(--plcd-dim); stroke-width: 1.5; }
+.plcd svg.on .eye { fill: var(--plcd-red); }
+.plcd svg .ray { stroke: var(--plcd-red); stroke-width: 1.5; stroke-dasharray: 3 3; opacity: 0; }
+.plcd svg.on .ray { opacity: .8; }
+.plcd svg.seen .eye { fill: var(--plcd-yellow); }
+.plcd svg .bottle path { fill: var(--plcd-3); stroke: var(--plcd-text); stroke-width: 1; }
+.plcd svg .bottle .label { fill: #fff; } .plcd svg .bottle .cap { fill: var(--plcd-text); }
+.plcd svg .crate { fill: none; stroke: var(--plcd-text); stroke-width: 3; }
+.plcd svg .slat { stroke: var(--plcd-text); stroke-width: 1; opacity: .35; }
+.plcd svg.full .crate { stroke: var(--plcd-yellow); }

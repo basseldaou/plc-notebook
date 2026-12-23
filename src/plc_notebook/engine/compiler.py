@@ -13,12 +13,12 @@ from .parser import Node, STCompileError, STError, parse_st
 #  line came from which ST line so run-time faults can be reported against ST.
 # ════════════════════════════════════════════════════════════════════════════
 class Sym:
-    __slots__ = ("name", "py", "type", "kind", "const", "addr", "init", "line", "text", "retain")
+    __slots__ = ("name", "py", "type", "kind", "const", "addr", "init", "line", "text", "retain", "static")
 
-    def __init__(self, name, type, kind, const=False, addr=None, init=None, line=0, text=None, retain=False):
+    def __init__(self, name, type, kind, const=False, addr=None, init=None, line=0, text=None, retain=False, static=False):
         self.name, self.py, self.type, self.kind = name, pyname(name), type, kind
         self.const, self.addr, self.init, self.line = const, addr, init, line
-        self.text, self.retain = text or name, retain
+        self.text, self.retain, self.static = text or name, retain, static
 
 
 def tkind(t):
@@ -124,7 +124,7 @@ class Compiler:
             if d.addr and ty[0] != "prim":
                 self.err("Direct addresses (AT) are only allowed on simple types", d.line)
             syms[d.name] = Sym(d.name, ty, kind, const=d.const, addr=d.addr, init=d.init, line=d.line,
-                               text=d.text, retain=d.retain)
+                               text=d.text, retain=d.retain, static=d.static)
         return syms
 
     def lookup(self, name):
@@ -138,7 +138,7 @@ class Compiler:
         if sym.kind == "global":
             return f"_G.{sym.py}"
         if self.scope.kind == "func" and self.scope.syms.get(sym.name) is sym:
-            return sym.py
+            return f"_G.{sym.py}" if sym.static else sym.py
         return f"self.{sym.py}"
 
     # default / initial values
@@ -875,13 +875,27 @@ class Compiler:
         self.scope = Scope("global", "")
         self.emit("def _init_globals(_G, _rt):")
         with self.indent():
-            if not self.global_syms:
-                self.emit("pass")
+            self.emit("pass")
             for s in self.global_syms.values():
                 self.cur = s.line
                 self.emit(f"_G.{s.py} = {self.init_code(s)}")
                 if s.addr:
                     self.io.append((s.addr, "G", s.py, tstr(s.type)))
+            for owner, syms in self.callables():         # VAR_STAT of functions and methods keeps its value
+                for s in syms.values():
+                    if s.static:
+                        self.cur, s.py = s.line, f"_stat_{owner}_{s.name}"
+                        self.emit(f"_G.{s.py} = {self.init_code(s)}")
+
+    def callables(self):
+        """-> (unique name, symbols) of every function, method and property accessor"""
+        for p in self.unit["pous"]:
+            if p.kind == "FUNCTION":
+                yield p.name, p.syms
+            for m in p.members:
+                for what, part in [("m", m)] if m.k == "method" else [("get", m.get), ("set", m.set)]:
+                    if part:
+                        yield f"{p.name}_{what}_{m.name}", part.syms
 
     def gen_class(self, p):
         syms = p.syms
@@ -939,7 +953,7 @@ class Compiler:
             if ret:
                 self.emit(f"{ret.py} = {self.default_code(ret.type)}")
             for s in syms.values():
-                if s.kind in ("local", "output") and s is not ret:
+                if s.kind in ("local", "output") and s is not ret and not s.static:
                     self.cur = s.line
                     self.emit(f"{s.py} = {self.init_code(s)}")
             self.cur = p.line

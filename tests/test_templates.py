@@ -1,4 +1,5 @@
 import json
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -7,6 +8,10 @@ import helpers
 import plc_notebook
 from plc_notebook.__main__ import install_labextension
 from plc_notebook.engine import VirtualPLC
+from plc_notebook.engine.library import PRIM_ALL
+from plc_notebook.engine.parser import RESERVED
+from plc_notebook.layout import KINDS
+from plc_notebook.project import COMMANDS
 
 SOURCE = Path(plc_notebook.__file__).parent / "labextension"
 SCHEMA = json.loads((SOURCE / "schemas/plc-notebook/templates.json").read_text(encoding="utf-8"))
@@ -41,6 +46,12 @@ class Templates(unittest.TestCase):
     def test_menu_keys_are_unique(self):
         keys = [t["label"].split("&")[1][0].lower() for t in TEMPLATES.values()]
         self.assertEqual(len(keys), len(set(keys)))
+
+    def test_editor_colours_every_keyword(self):
+        code = (SOURCE / "extension.js").read_text(encoding="utf-8")
+        body = code[code.index("const KEYWORDS"):code.index("function colourOf")]
+        words = set(re.findall(r"[A-Z_]{2,}", body))
+        self.assertEqual((RESERVED | PRIM_ALL | set(COMMANDS) | set(KINDS)) - words, set())
 
     def test_installed_extension_is_complete(self):
         with tempfile.TemporaryDirectory() as tmp:

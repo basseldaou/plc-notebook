@@ -385,6 +385,50 @@ END_PROGRAM""", verbose=False)
     def test_own_enumeration_may_use_the_same_names(self):
         plc("", "", "TYPE MC_DIRECTION : (mcPositiveDirection, mcOther); END_TYPE\nTYPE E : (mcBuffered); END_TYPE")
 
+    def test_one_axis_example_can_do_all_operations(self):
+        book = json.loads((helpers.ROOT / "notebooks" / "04_motion_single_axis.ipynb").read_text(encoding="utf-8"))
+        source = next(s for s in ("".join(c["source"]) for c in book["cells"]) if s.startswith("PROGRAM"))
+        p = VirtualPLC(source, verbose=False)
+
+        def press(name, hold=5, wait=900):
+            p.set(name, True)
+            for _ in range(hold):
+                p.scan()
+            p.set(name, False)
+            for _ in range(wait):
+                p.scan()
+            return p.get("X.ActualPosition")
+        p.set("PowerOn", True)
+        p.scan()
+        self.assertFalse(p.get("CanMove"))
+        press("DoHome")
+        self.assertEqual((p.get("X.ActualPosition"), p.get("CanMove")), (50.0, True))
+        # jog in both directions, and out of both ends without an error
+        self.assertAlmostEqual(press("JogRight", hold=100), 100.0)
+        self.assertAlmostEqual(press("JogLeft", hold=50), 75.0)
+        press("TeachPoint[2]", wait=5)
+        press("TeachHome", wait=5)
+        self.assertEqual((p.get("Points[2]"), p.get("HomePos")), (75.0, 75.0))
+        self.assertEqual(press("JogRight", hold=1000), 500.0)
+        self.assertIn("Right end", p.get("Message"))
+        self.assertLess(press("JogLeft", hold=100), 460.0)
+        self.assertEqual(press("JogLeft", hold=1100), 0.0)
+        self.assertGreater(press("JogRight", hold=100), 40.0)
+        # absolute, relative, saved positions
+        self.assertEqual(press("DoAbs"), 150.0)
+        self.assertEqual(press("DoRel"), 200.0)
+        self.assertEqual(press("DoRelBack"), 150.0)
+        self.assertEqual((press("GoPoint[2]"), p.get("Target")), (75.0, 75.0))
+        self.assertEqual((press("GoPoint[4]"), p.get("Target")), (480.0, 480.0))
+        press("DoRel")
+        self.assertIn("refused", p.get("Message"))
+        self.assertEqual(press("GoHome"), 75.0)
+        # into the limit, and back
+        press("DoVel")
+        self.assertEqual((state(p), p.get("InError")), ("ERRORSTOP", True))
+        press("DoReset")
+        self.assertEqual(press("DoHome"), 50.0)
+
     def test_pick_and_place_example_grips_at_the_right_end(self):
         book = json.loads((helpers.ROOT / "notebooks" / "07_motion_pick_and_place.ipynb").read_text(encoding="utf-8"))
         source = next(s for s in ("".join(c["source"]) for c in book["cells"]) if s.startswith("PROGRAM"))

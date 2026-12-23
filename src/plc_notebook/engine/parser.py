@@ -280,7 +280,7 @@ class Parser:
             self.expect_op(";")
             for nm in names:
                 decls.append(Node("var", nm.line, name=nm.u, text=nm.text, type=ty, init=init,
-                                  addr=addr, section=section, const=const, retain=retain))
+                                  addr=addr, section=section, const=const, retain=retain, static=hdr.u == "VAR_STAT"))
         self.expect_kw("END_VAR")
         return decls
 

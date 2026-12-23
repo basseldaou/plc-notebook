@@ -55,6 +55,7 @@ function render({ model, el: root }) {
   const pending = new Map();                            // element -> number of the write still on its way
   const releases = new Set();                           // buttons pressed at the moment
   const observers = [];
+  const jumps = new Set(data.elements.flatMap(e => e.options.position ?? []));      // back to the start: no way in between
   let keep = 1000;                                      // ms of history that the elements need
   root.dataset.lmSuppressShortcuts = "true";            // keys belong to the dashboard, not to JupyterLab
 
@@ -85,7 +86,8 @@ function render({ model, el: root }) {
 
   const build = {
     BUTTON(e, i) {
-      const b = el("button", { type: "button", className: "plcd-button " + (e.options.color ?? ""), textContent: e.text });
+      const b = el("button", { type: "button", className: "plcd-button " + (e.options.color ?? ""), textContent: e.text,
+        title: `Button: ${e.names[0]} is TRUE while you press` });
       const release = () => { if (releases.delete(b)) { b.classList.remove("down"); act(i, false); } };
       const press = () => { if (!b.disabled && !releases.has(b)) { releases.add(b); b.classList.add("down"); act(i, true); } };
       b.onpointerdown = ev => { if (ev.button === 0) press(); };
@@ -97,7 +99,7 @@ function render({ model, el: root }) {
       return b;
     },
     SWITCH(e, i) {
-      const b = el("button", { type: "button", className: "plcd-switch" }, el("i")), text = el("span", { className: "s" });
+      const b = el("button", { type: "button", className: "plcd-switch", title: `Switch: turns ${e.names[0]} on or off` }, el("i")), text = el("span", { className: "s" });
       b.setAttribute("role", "switch");
       b.onclick = () => act(i, b.getAttribute("aria-checked") !== "true");
       enabled(e, b);
@@ -112,7 +114,7 @@ function render({ model, el: root }) {
       const lamp = el("span", { className: "plcd-lamp " + (e.options.color ?? "green") });
       const text = el("span", { className: "s" });
       updates.push(() => { lamp.classList.toggle("on", !!val(e.refs[0])); setText(text, val(e.refs[0]) ? "On" : "Off"); });
-      return el("div", { className: "plcd-row" }, lamp, el("span", { className: "l", textContent: e.text }), text);
+      return el("div", { className: "plcd-row", title: `Lamp: lights up while ${e.names[0]} is TRUE` }, lamp, el("span", { className: "l", textContent: e.text }), text);
     },
     VALUE(e) {
       const out = el("output");
@@ -121,12 +123,13 @@ function render({ model, el: root }) {
         setText(out, typeof v === "number" && e.options.decimals !== undefined && !/^[A-Z_]/i.test(t)
           ? fixed(v, e.options.decimals) : t.replace(/ \(-?\d+\)$/, "").replace(/^'(.*)'$/, "$1"));
       });
-      return el("div", { className: "plcd-row" }, el("span", { className: "l", textContent: e.text }), out, unit(e));
+      return el("div", { className: "plcd-row", title: `Shows ${e.names[0]}` }, el("span", { className: "l", textContent: e.text }), out, unit(e));
     },
     INPUT(e, i) {
       const { min, max } = e.options, input = el("input", { type: "text", autocomplete: "off", spellcheck: false });
       const range = min !== undefined || max !== undefined;
-      if (range) { input.inputMode = "decimal"; input.title = `${min ?? "…"} to ${max ?? "…"} ${e.options.unit ?? ""}`; }
+      input.title = `Changes ${e.names[0]}. Confirm with Enter`;
+      if (range) { input.inputMode = "decimal"; input.title += `. ${min ?? "…"} to ${max ?? "…"} ${e.options.unit ?? ""}`; }
       let dirty = false;
       const commit = () => {
         if (!dirty) return;
@@ -148,7 +151,8 @@ function render({ model, el: root }) {
       return label(e, "", input, unit(e));
     },
     SLIDER(e, i) {
-      const { min, max } = e.options, input = el("input", { type: "range", min, max, step: niceStep((max - min) / 200) });
+      const { min, max } = e.options, input = el("input", { type: "range", min, max, step: niceStep((max - min) / 200),
+        title: `Slider: changes ${e.names[0]} while you move it` });
       const out = el("output");
       let held = false, timer = 0;
       const send = () => { timer = 0; act(i, input.value); };
@@ -165,17 +169,28 @@ function render({ model, el: root }) {
       });
       return label(e, "wide", input, out, unit(e));
     },
-    AXES: axes, STATES: states, TREND: trend
+    AXES: axes, STATES: states, TREND: trend, MOTOR: motor, CONVEYOR: conveyor
   };
 
   // -- one or more linear axes on a common scale --
   function axes(e) {
-    const { min, max } = e.options, n = e.names.length, ROW = 78, H = n * ROW + 30, LEFT = 170, RIGHT = 24;
+    const { min, max } = e.options, n = e.names.length, { target, home, points = [] } = e.options;
+    const TOP = target === undefined ? 0 : 24, BELOW = home !== undefined ? 46 : points.length ? 30 : 0;
+    const ROW = 78, H = n * ROW + 30 + TOP + BELOW, LEFT = 170, RIGHT = 24;
     const pic = svg("svg", { height: H, role: "img", "aria-label": `${e.text} ${e.names.join(", ")}` });
     let W = 0, x = v => v;
     const back = svg("g"), beams = svg("g"), front = svg("g");
     pic.append(back, beams, front);
-    const y = k => k * ROW + ROW / 2 + 4;
+    const y = k => k * ROW + ROW / 2 + 4 + TOP;
+    // Marks: the target above the axis; saved positions and the home position below the rail.
+    const mark = (cls, text, ref, d, at) => {
+      const g = svg("g", { class: "mark " + cls }, svg("path", { d }), svg("text", { y: at, "text-anchor": "middle" }, text));
+      back.after(g);
+      return { g, ref };
+    };
+    const marks = [...points.map(([i, ref]) => mark("point", `P${i}`, ref, "M0,34l6,10h-12z", 58)),
+      ...home === undefined ? [] : [mark("home", "Home", home, "M0,34l6,10h-5v18h-2v-18h-5z", 75)],
+      ...target === undefined ? [] : [mark("target", "Target", target, "M0,-23l-6,-10h12z", -38)]];
     const rows = e.names.map((name, k) => {
       const color = `var(${SERIES[k]})`;
       const pos = svg("text", { class: "pos", x: 0, y: y(k) + 8 }), state = svg("text", { class: "dim", x: 0, y: y(k) + 25 });
@@ -226,6 +241,11 @@ function render({ model, el: root }) {
           ? [val(low), val(high)].filter(v => v >= min && v <= max).map(v => `M${x(v)},${y(k) - 20}v52`).join("") : "");
         return [px, s];
       });
+      for (const { g, ref } of marks) {
+        const v = val(ref), shown = v >= min && v <= max;
+        g.style.display = shown ? "" : "none";
+        if (shown) g.setAttribute("transform", `translate(${x(v).toFixed(1)},${y(0)})`);
+      }
       links.forEach((line, k) => {                       // a beam joins two axes while one is coupled
         const [a, sa] = points[k], [b, sb] = points[k + 1];
         line.style.display = sa === SYNCHRONIZED || sb === SYNCHRONIZED ? "" : "none";
@@ -291,6 +311,116 @@ function render({ model, el: root }) {
       shown = s;
     });
     return el("figure", { className: "plcd-diagram" }, el("figcaption", {}, `${e.text}  `, now, " ", before), pic, message);
+  }
+
+  // -- a motor seen from the front: the fan turns as fast as the program says --
+  function motor(e) {
+    const { speed, max = 100, unit: u = "" } = e.options;
+    const pic = svg("svg", { viewBox: "0 0 270 158", class: "plcd-motor", role: "img" });
+    const fins = [...Array(24)].map((_, k) => svg("rect", { x: 71, y: 3, width: 8, height: 12, rx: 2, class: "steel", transform: `rotate(${k * 15} 75 74)` }));
+    const blades = [...Array(6)].map((_, k) => svg("path", { d: "M75,74C66,58 66,42 77,30C90,32 93,42 88,54C85,62 80,68 75,74z",
+      class: k ? "blade" : "blade first", transform: `rotate(${k * 60} 75 74)` }));
+    const fan = svg("g", {}, ...blades);
+    const state = svg("text", { x: 158, y: 70, class: "name" }), value = svg("text", { x: 158, y: 95, class: "pos" });
+    pic.append(svg("path", { d: "M36,150V134L52,118H98L114,134V150z", class: "steel" }), svg("rect", { x: 24, y: 146, width: 102, height: 8, rx: 2, class: "rail" }),
+      svg("rect", { x: 118, y: 40, width: 24, height: 34, rx: 3, class: "steel" }), ...fins, svg("circle", { cx: 75, cy: 74, r: 61, class: "steel" }),
+      svg("circle", { cx: 75, cy: 74, r: 51, class: "hole" }), fan, svg("circle", { cx: 75, cy: 74, r: 9, class: "hub" }), state, value);
+    let angle = 0, pace = 0, before = null;
+    frames.push((at, t) => {
+      const first = val(e.refs[0]), isNumber = typeof first === "number", ref = speed ?? (isNumber ? e.refs[0] : null);
+      const v = ref === null ? null : at(ref), dt = before === null ? 0 : clamp(t - before, 0, 200) / 1000;
+      before = t;
+      pace = v !== null ? v / max : pace + ((first ? 1 : 0) - pace) * Math.min(1, dt * 1.6);      // without SPEED: soft start
+      const turns = Math.abs(pace) > 0.005;
+      angle = (angle + clamp(pace, -1.5, 1.5) * dt * 480) % 360;
+      fan.setAttribute("transform", `rotate(${angle.toFixed(1)} 75 74)`);
+      pic.classList.toggle("turns", turns);
+      const now = isNumber ? turns ? "Running" : "Stopped" : first ? "Running" : turns ? "Slowing down" : "Stopped";
+      setText(state, now);
+      setText(value, v === null ? "" : `${fixed(v, 1)} ${u}`);
+      if (pic.getAttribute("aria-label") !== `${e.text}: ${now}`) pic.setAttribute("aria-label", `${e.text}: ${now}`);
+    });
+    return el("figure", {}, el("figcaption", { textContent: e.text }), pic);
+  }
+
+  // -- a belt that carries bottles into a box --
+  function conveyor(e) {
+    const { position, count, max = 0 } = e.options, H = 226, BELT = 112, L = 34;
+    const pic = svg("svg", { height: H, class: "plcd-belt", role: "img" });
+    const BOTTLE = "M-10,0V-26C-10,-33 -4,-34 -4,-40V-46H4V-40C4,-34 10,-33 10,-26V0z";
+    const bottle = () => svg("g", { class: "bottle" }, svg("path", { d: BOTTLE }), svg("rect", { x: -10, y: -21, width: 20, height: 10, class: "label" }),
+      svg("rect", { x: -5, y: -50, width: 10, height: 5, rx: 1, class: "cap" }));
+    const back = svg("g"), tread = svg("path", { class: "tread" }), moving = bottle(), inBox = svg("g"), front = svg("g");
+    const drums = [0, 1].map(() => svg("g", {}, svg("circle", { r: 15, class: "steel" }), svg("path", { d: "M-11,0H11M0,-11V11", class: "spoke" })));
+    const lamp = svg("circle", { r: 7, class: "eye" }), beam = svg("path", { class: "ray" });
+    const drive = svg("text", { class: "name", x: 0, y: 14 }), content = svg("text", { class: "name", y: H - 6, "text-anchor": "middle" });
+    pic.append(back, tread, ...drums, beam, lamp, moving, inBox, front, drive, content);
+    const places = Math.min(24, Math.ceil(max)), bottles = count === undefined ? [] : [...Array(places)].map(bottle);
+    inBox.append(...bottles);
+    let W = 0, R = 0, box = 0, wide = 0, size = 1, columns = 1, step = 0;
+    let pace = 0, phase = 0, before = null, last = null, had = null, flash = -1e9;
+    const fell = Array(places).fill(-1e9);                 // when each bottle dropped into the box
+    const place = () => {
+      const w = pic.clientWidth;
+      if (!w || w === W) return;
+      W = w;
+      wide = count === undefined ? 0 : W < 460 ? 96 : 132;
+      R = W - 24 - (wide ? wide + 18 : 0);
+      box = R + 22;
+      columns = Math.min(places, places > 12 ? 8 : places > 4 ? Math.ceil(places / 2) : places) || 1;
+      step = (wide - 10) / columns;
+      size = Math.min(1, step / 24, 60 / (Math.ceil(places / columns) * 52));
+      back.replaceChildren(...[L + 30, R - 30].map(x => svg("path", { d: `M${x},${BELT + 18}L${x - 8},${H - 26}M${x},${BELT + 18}L${x + 8},${H - 26}`, class: "leg" })),
+        svg("path", { d: `M0,${H - 25}H${W}`, class: "grid zero" }), svg("rect", { x: L - 15, y: BELT, width: R - L + 30, height: 30, rx: 15, class: "belt" }));
+      set(tread, { d: `M${L},${BELT + 1.5}H${R}` });
+      drums.forEach((d, k) => { d.x = k ? R : L; });
+      set(lamp, { cx: R + 4, cy: BELT - 74 });
+      set(beam, { d: `M${R + 4},${BELT - 66}V${BELT - 2}` });
+      if (wide) front.replaceChildren(svg("path", { d: `M${box},${H - 96}V${H - 26}H${box + wide}V${H - 96}`, class: "crate" }),
+        svg("path", { d: `M${box},${H - 62}h${wide}M${box},${H - 44}h${wide}`, class: "slat" }));
+      content.setAttribute("x", box + wide / 2);
+      kick();
+    };
+    const seen = new ResizeObserver(place);
+    seen.observe(pic);
+    observers.push(seen);
+    frames.push((at, t) => {
+      if (!W) return;
+      const on = !!val(e.refs[0]), dt = before === null ? 0 : clamp(t - before, 0, 200) / 1000, now = performance.now();
+      before = t;
+      const p = position === undefined ? null : at(position), moved = p === null || last === null || !dt ? 0 : p - last;
+      last = p;
+      // The belt goes as fast as the bottle. Without one, it starts and stops softly.
+      const goal = !on ? 0 : moved > 0 ? moved / 100 / dt : 0.45;
+      pace += (goal - pace) * Math.min(1, dt * (moved > 0 ? 12 : 2.5));
+      phase += pace * dt * (R - L);
+      tread.setAttribute("stroke-dashoffset", (-phase % 24).toFixed(1));
+      drums.forEach(d => d.setAttribute("transform", `translate(${d.x},${BELT + 15}) rotate(${(phase / 15 * 57.3 % 360).toFixed(1)})`));
+      moving.style.display = p === null || p <= 0 ? "none" : "";
+      moving.setAttribute("transform", `translate(${(L + clamp(p ?? 0, 0, 100) / 100 * (R - L)).toFixed(1)},${BELT})`);
+      if (count !== undefined) {
+        const n = Math.max(0, Math.floor((at(count) ?? 0) + 1e-6));
+        if (had !== null && n > had) { for (let k = had; k < Math.min(n, places); k++) fell[k] = now; flash = now; }
+        had = n;
+        bottles.forEach((b, k) => {
+          b.style.display = k < n ? "" : "none";
+          const f = clamp((now - fell[k]) / 420, 0, 1), row = Math.floor(k / columns);
+          const x = box + 5 + (k % columns + 0.5) * step, y = H - 27 - row * 50 * size;
+          const px = R + (x - R) * f, py = BELT + (y - BELT) * f * f - Math.sin(Math.PI * f) * 14;
+          b.setAttribute("transform", `translate(${px.toFixed(1)},${py.toFixed(1)}) scale(${(1 + (size - 1) * f).toFixed(3)})`);
+          if (k < n && f < 1) kick();
+        });
+        const full = max > 0 && n >= max;
+        setText(content, full ? "Box full" : `${n} of ${max}`);
+        pic.classList.toggle("full", full);
+      }
+      pic.classList.toggle("seen", now - flash < 350);
+      pic.classList.toggle("on", on);
+      setText(drive, on ? "Belt running" : "Belt stopped");
+      const text = `${e.text || "Conveyor"}: ${drive.textContent}${count === undefined ? "" : ", " + content.textContent}`;
+      if (pic.getAttribute("aria-label") !== text) pic.setAttribute("aria-label", text);
+    });
+    return el("figure", { className: "plcd-wide" }, ...(e.text ? [el("figcaption", { textContent: e.text })] : []), pic);
   }
 
   // -- values over the last seconds --
@@ -375,7 +505,7 @@ function render({ model, el: root }) {
     const card = el("div", { className: "plcd-group", role: "group", ariaLabel: g.title });
     if (g.title) card.append(el("h4", { textContent: g.title }));
     const kinds = g.elements.map(i => data.elements[i].kind);
-    if (kinds.some(k => k === "AXES" || k === "TREND")) card.classList.add("full");
+    if (kinds.some(k => ["AXES", "TREND", "CONVEYOR"].includes(k))) card.classList.add("full");
     else if (kinds.includes("STATES")) card.classList.add("half");
     let buttons = null;                                  // neighbouring buttons share a row
     for (const i of g.elements) {
@@ -405,7 +535,8 @@ function render({ model, el: root }) {
     const f = clamp((t - a.t) / (b.t - a.t), 0, 1);
     return r => {
       const p = a.v[r][0], q = b.v[r][0];
-      return typeof p === "number" && typeof q === "number" ? p + (q - p) * f : q;
+      if (typeof p !== "number" || typeof q !== "number") return q;
+      return jumps.has(r) && q < p ? f < 1 ? p : q : p + (q - p) * f;
     };
   }
 
@@ -470,8 +601,10 @@ function render({ model, el: root }) {
 
   // Wherever the pointer is let go, a pressed button ends.
   const releaseAll = () => { for (const b of [...releases]) b.release(); };
+  // Only the window itself: the blur of a button that was used before arrives here as well.
+  const left = ev => { if (ev.target === window) releaseAll(); };
   const hidden = () => { if (document.hidden) releaseAll(); };
-  const listen = [[window, "pointerup", releaseAll], [window, "pointercancel", releaseAll], [window, "blur", releaseAll],
+  const listen = [[window, "pointerup", releaseAll], [window, "pointercancel", releaseAll], [window, "blur", left],
     [document, "visibilitychange", hidden]];
   listen.forEach(([o, n, f]) => o.addEventListener(n, f, true));
   const themes = new MutationObserver(theme);

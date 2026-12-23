@@ -105,6 +105,8 @@ class PlcInstance:
         plc = VirtualPLC(source, cycle_ms=cycle_ms, name=self.name, verbose=False, main=program)
         with self.lock:
             # A new PLC starts by itself, and so does a corrected program after a fault. STOP stays STOP.
+            if self.plc:
+                plc.restore(self.plc.retained())
             run = self.plc is None or self.running or self.plc.state == "FAULT"
             self.plc, self.origins, self.owner, self.digest = plc, origins, owner, digest
             self.program = program
@@ -200,7 +202,9 @@ class PlcInstance:
                 self._set_running(False)
             elif action == "reset":
                 self._set_running(False)
+                kept = self.plc.retained()
                 self.plc.reset()
+                self.plc.restore(kept)
                 self._clear_stats()
                 self._new_recording()
             else:
@@ -270,7 +274,8 @@ class PlcInstance:
                 ts = self._type(p)
                 owner, attr, _, _ = self.plc._resolve(p)
                 if ts.startswith(("FB:", "ITF:", "ARRAY")):
-                    rows.append([ts, None, ""])
+                    a = self.plc.get(p)
+                    rows.append([ts, None, f"{a.lo}..{a.hi} {a.et}" if ts == "ARRAY" else ""])
                     continue
                 addr = self.plc._in_attr.get((id(owner), attr))
                 v = self.plc.rt.io[addr] if addr else self.plc.get(p)

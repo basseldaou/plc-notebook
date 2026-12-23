@@ -19,7 +19,7 @@ def install():
         dest = KernelSpecManager().install_kernel_spec(d, KERNEL_NAME, prefix=sys.prefix)
     print(f"Installed the kernel 'PLC (Structured Text)' in {dest}")
     install_labextension(LABEXTENSION)
-    print(f"Installed the template menu for JupyterLab in {LABEXTENSION}")
+    print(f"Installed the template menu and the library for JupyterLab in {LABEXTENSION}")
 
 
 def install_labextension(dest):
@@ -45,7 +45,7 @@ def uninstall():
         pass
     if LABEXTENSION.exists():
         shutil.rmtree(LABEXTENSION)
-    print("Removed the kernel and the template menu.")
+    print("Removed the kernel, the template menu and the library sidebar.")
 
 
 def main():

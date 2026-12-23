@@ -116,8 +116,9 @@ END_DASHBOARD
 - `GROUP` puts elements together in one box.
 - `ENABLE := CanStart` makes **Start** grey while the motor runs.
 
-### Step 6: Add a curve
+### Step 6: Add a picture and a curve
 
+`MOTOR` shows a motor that turns as fast as `Speed` says.
 `TREND` draws up to three numbers over the last seconds.
 
 ```pascal
@@ -130,9 +131,12 @@ DASHBOARD 'My motor'
     LAMP   'Running' : Motor;
   END_GROUP
 
+  GROUP 'Drive'
+    MOTOR 'Motor' : Motor (SPEED := Speed, MAX := 100, UNIT := '%');
+  END_GROUP
+
   GROUP 'Speed'
     SLIDER 'Set speed'    : SetSpeed (MIN := 0, MAX := 100, UNIT := '%');
-    VALUE  'Actual speed' : Speed    (UNIT := '%', DECIMALS := 1);
   END_GROUP
 
   GROUP 'Curve'
@@ -141,9 +145,9 @@ DASHBOARD 'My motor'
 END_DASHBOARD
 ```
 
-Press **Start** and move the slider. The actual speed follows the set speed.
+Press **Start** and move the slider. The motor follows the set speed.
 
-![Dashboard with start and stop buttons, a slider and a curve](dashboard-motor.png)
+![Dashboard with start and stop buttons, a turning motor, a slider and a curve](dashboard-motor.png)
 
 ## Part B: a moving axis
 
@@ -223,6 +227,8 @@ A complete example with two synchronized axes is in [08_motion_dashboard.ipynb](
 | `TREND` | A curve | 1 to 3 numbers |
 | `AXES` | Moving axes | 1 to 4 `AXIS_REF` |
 | `STATES` | The PLCopen state diagram | `AXIS_REF` |
+| `MOTOR` | A turning motor | `BOOL`, or its speed |
+| `CONVEYOR` | A belt that fills a box | `BOOL` of the belt motor |
 
 The options of each element are in the [README](../README.md#dashboard).
 

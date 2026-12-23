@@ -1,7 +1,13 @@
 # plc-notebook
 
-A virtual PLC inside Jupyter. Cells contain IEC 61131-3 Structured Text, with no Python and no `%%` magics.
-Several notebooks can connect to the same PLC.
+plc-notebook is a virtual PLC for JupyterLab. It lets you develop, simulate and test control programs in
+IEC 61131-3 Structured Text directly in a notebook, without PLC hardware and without writing any Python.
+
+- **Programming:** function blocks, interfaces and a block library with versions
+- **Motion control:** simulated axes with function blocks based on PLCopen Motion Control
+- **Testing:** live variables, cycle-by-cycle execution and a signal viewer that records every cycle
+- **Operation:** dashboards described in the notebook itself
+- **Collaboration between notebooks:** several notebooks can connect to the same running PLC
 
 **For simulation, training and testing only.** Do not use it to control a real machine.
 
@@ -26,9 +32,10 @@ To remove it: `python -m plc_notebook uninstall`, then `python -m pip uninstall 
 
 ## What a cell can contain
 
-**Declarations:** `PROGRAM`, `FUNCTION_BLOCK`, `FUNCTION`, `INTERFACE`, `TYPE` (enumerations), `VAR_GLOBAL`, `CONFIGURATION`.
+**Declarations:** `PROGRAM`, `FUNCTION_BLOCK`, `FUNCTION`, `INTERFACE`, `TYPE` (enumerations), `VAR_GLOBAL`, `CONFIGURATION`,
+and `USES` for blocks from [your library](#library).
 All cells of a notebook together form one PLC project. Running a changed cell rebuilds and reloads the PLC with
-initial values. Running an unchanged cell leaves the PLC alone.
+initial values, except for `VAR RETAIN` in programs and `VAR_GLOBAL RETAIN`. Running an unchanged cell leaves the PLC alone.
 
 **Online commands:**
 
@@ -36,7 +43,7 @@ initial values. Running an unchanged cell leaves the PLC alone.
 |---|---|
 | `CONNECT Line1;` | Connect to a PLC and open its live panel. Without a name: this notebook's PLC |
 | `RUN;` `STOP;` | Start or stop the cyclic task |
-| `RESET;` | Initial values, then STOP |
+| `RESET;` | Initial values, then STOP. Variables in `VAR RETAIN` keep their values |
 | `STEP 10;` | Run exactly 10 cycles (in STOP) |
 | `StartBtn := TRUE;` | Write a value. Neighbouring writes take effect in the same cycle |
 | `TRACE Motor, delay.ET;` | Open the signal viewer. Without names: the inputs and outputs |
@@ -78,9 +85,11 @@ Every element has the form `ELEMENT 'Text' : Variable (options);`
 | `VALUE` | any single value | The present value | `UNIT`, `DECIMALS` |
 | `INPUT` | any single value | Field to enter a value, Enter writes it | `MIN`, `MAX`, `UNIT`, `ENABLE` |
 | `SLIDER` | number | Writes while it is moved | `MIN`, `MAX` (both needed), `UNIT`, `ENABLE` |
-| `AXES` | 1 to 4 `AXIS_REF` | Moving axes on one scale. A beam joins neighbours while one of them is in `SynchronizedMotion` | `MIN`, `MAX` (both needed), `UNIT` |
+| `AXES` | 1 to 4 `AXIS_REF` | Moving axes on one scale. A beam joins neighbours while one of them is in `SynchronizedMotion` | `MIN`, `MAX` (both needed), `UNIT`. With one axis also marks: `TARGET`, `HOME` (number variables), `POINTS` (array of numbers, shown as P1, P2, ...) |
 | `STATES` | `AXIS_REF` | PLCopen state diagram with the present state, the last change and the axis error | |
 | `TREND` | 1 to 3 numbers | Lines over the last seconds | `SECONDS` (10), `MIN`, `MAX`, `UNIT` |
+| `MOTOR` | `BOOL`, or a number as speed | A motor whose fan turns | `SPEED` (a number variable), `MAX` (speed at 100 %, normally 100), `UNIT` |
+| `CONVEYOR` | `BOOL` of the belt motor | A belt with bottles, a photo-eye and a box | `POSITION` (place of the bottle in %), `COUNT` with `MAX` (bottles in the box) |
 
 - `GROUP 'Title'` ... `END_GROUP` puts elements in one box.
 - `COLOR` is `GREEN`, `RED`, `YELLOW`, `BLUE` or `GRAY`.
@@ -113,6 +122,75 @@ underlined letter:
 
 The menu appears only in notebooks with the PLC kernel, and only in JupyterLab.
 
+## Statements
+
+Press **Alt+S**, or click **Statement** in the notebook toolbar. Then choose with the arrow keys and Enter, or press the
+underlined letter:
+
+| Keys | Statement | Use it to |
+|---|---|---|
+| Alt+S, I | `IF` | do something only if a condition is TRUE |
+| Alt+S, E | `IF … ELSE` | choose between two ways |
+| Alt+S, L | `IF … ELSIF … ELSE` | choose between several conditions |
+| Alt+S, C | `CASE` | choose by a number or an enumeration, for example the step of a sequence |
+| Alt+S, F | `FOR` | repeat a known number of times, for example for every element of an array |
+| Alt+S, W | `WHILE` | repeat while a condition is TRUE |
+| Alt+S, R | `REPEAT` | repeat until a condition is TRUE, but at least once |
+
+- The statement goes into the empty line with the cursor, otherwise below the present statement.
+- The condition is selected, so type yours over it. `FOR` declares its counter if there is none.
+- A loop runs completely within one PLC cycle. Do not wait for an input in a loop: it does not change during the cycle, and
+  the PLC would go into FAULT. Use `IF` or `CASE` with a timer instead.
+
+## Library
+
+Press **Alt+L**, or click **Library** in the notebook toolbar. Choose a block with the mouse, or with the arrow keys and Enter:
+its declaration and its call go into the program where the cursor is.
+
+- In a `METHOD` or a property, the block is declared in the function block and called in the method.
+- In a `FUNCTION`, it is declared under `VAR_STAT`. A function forgets its `VAR` after every call; `VAR_STAT` keeps its value.
+- A function such as `LIMIT` goes where a value is missing or selected. Anywhere else it becomes a new line, `result := …;`.
+
+The menu shows the keys beside every block. Press them one after the other: **Alt+L, S, T, T** inserts a `TON`. The letters
+are also underlined. Your own blocks get their letters in the order in which they were made.
+
+The books icon at the left edge of JupyterLab opens the same library as a sidebar, with descriptions, examples and the buttons
+to manage your own blocks. The sidebar belongs to the notebook in front, which needs the PLC kernel. `notebooks/09_library.ipynb` shows a complete example.
+
+| Part | Contents |
+|---|---|
+| **Standard** | Timers, counters, edges, flip-flops and functions |
+| **PLCopen** | The axis and the motion blocks |
+| **My blocks** | Your own function blocks, functions, interfaces and types |
+
+In the sidebar, click a block to see its description, inputs, outputs and an example. **Insert** writes the declaration and the call into the
+`PROGRAM` or `FUNCTION_BLOCK` with the cursor. An axis that is already there is used.
+
+**Save a block:** click into its cell and press **Save block from cell** in the sidebar, or
+choose **Library > My blocks > Save Block from Cell**. The comment above the block becomes its
+description, the comments behind the inputs and outputs explain them. The block must work without the rest of the notebook. It
+may use other blocks of the library.
+
+**Versions:** saving a changed block adds a version. A saved version stays as it is. A notebook says which one it uses:
+
+```
+USES FB_MotorStarter V2, FB_Valve V1;
+```
+
+**Insert** adds this line for you, and **Use V3** changes it. Without `USES`, a block of the library is not found. If the
+notebook declares a block with the same name, that one is used, so you can try a change before you save it.
+
+| Button | Effect |
+|---|---|
+| **Edit** | Puts the chosen version into a new cell. Change it, run it, save it: this gives a new version. To go back to an old version, edit and save that one |
+| **Copy…** | Starts a new block with the chosen version |
+| **Rename…** | Also renames it in your other blocks, but not in notebooks |
+| **Delete…** | Deletes all versions for good. Not possible while another block of the library uses it |
+
+The blocks are plain text in the folder `plc-library` beside the notebook, for example `plc-library/FB_Valve/V1.st`. All
+notebooks in the same folder share them. To back them up or pass them on, copy the folder. The demo page has no library
+sidebar.
+
 ## Interfaces, properties and methods
 
 `notebooks/03_interfaces.ipynb` shows a complete example.
@@ -132,7 +210,7 @@ with a simulated axis. The block, input and output names are those of the standa
 
 | Notebook | Shows |
 |---|---|
-| `notebooks/04_motion_single_axis.ipynb` | Power, homing, positioning, velocity, jerk limit, halt, stop, axis error |
+| `notebooks/04_motion_single_axis.ipynb` | Power, reference, jog, absolute and relative moves, home and saved positions (teach), limits, halt, stop, axis error |
 | `notebooks/05_motion_blending.ipynb` | Buffered and blended moves, override |
 | `notebooks/06_motion_gear_and_cam.ipynb` | Electronic gear and cam on a rotary master axis |
 | `notebooks/07_motion_pick_and_place.ipynb` | A step sequence with `CASE` that repeats by itself |
@@ -242,7 +320,6 @@ Without a `CONFIGURATION`, the PLC is named after the notebook file and runs eve
 - Soft real time: for simulation and testing, not for controlling a real machine.
 - One task and one program per PLC. `PRIORITY` is read but has no effect yet.
 - Not supported: `STRUCT`, multi-dimensional arrays, pointers, inheritance (`EXTENDS`), `THIS` and `SUPER`, ladder and function block diagrams.
-- JupyterLab colours the code with its Pascal highlighter, so some ST keywords stay plain.
 
 ## Tests
 

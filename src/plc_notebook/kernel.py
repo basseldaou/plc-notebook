@@ -11,6 +11,7 @@ from . import __version__
 from .engine import motion
 from .engine.library import BUILTINS, STD_FBS
 from .engine.parser import RESERVED
+from .blocks import FOLDER, UserLibrary
 from .client import Client
 from .layout import KINDS
 from .project import COMMANDS, CellError, Project, split_cell
@@ -23,7 +24,7 @@ _WORDS = sorted(RESERVED | set(BUILTINS) | {s["text"] for s in STD_FBS.values()}
                 {"CONFIGURATION", "END_CONFIGURATION", "RESOURCE", "END_RESOURCE", "ON", "TASK", "WITH", "INTERVAL",
                  "PRIORITY", "GET", "SET", "TRUE", "FALSE", "BOOL", "INT", "DINT", "REAL", "LREAL", "TIME", "STRING", "WORD",
                  "BYTE", "UINT", "UDINT", "END_DASHBOARD", "GROUP", "END_GROUP", "COLOR", "ENABLE", "UNIT", "DECIMALS",
-                 "SECONDS"} | set(KINDS))
+                 "SECONDS", "USES"} | set(KINDS))
 
 
 def _default_name(session):
@@ -35,18 +36,32 @@ class PlcKernel(IPythonKernel):
     implementation = "plc_notebook"
     implementation_version = __version__
     banner = f"Virtual PLC {__version__}: IEC 61131-3 Structured Text"
-    # JupyterLab has no Structured Text highlighter; Pascal is the closest built-in one.
+    # labextension/extension.js colours the code. Without it, Pascal is the closest that JupyterLab has.
     language_info = {"name": "structured-text", "version": "3", "mimetype": "text/x-pascal",
-                     "file_extension": ".st", "codemirror_mode": "pascal", "pygments_lexer": "delphi"}
+                     "file_extension": ".st", "pygments_lexer": "delphi",
+                     "codemirror_mode": {"name": "structured-text", "mime": "text/x-pascal"}}
     help_links = []
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
         session = os.environ.get("JPY_SESSION_NAME", "")
-        self.project = Project(_default_name(session))
+        self.library = UserLibrary(FOLDER)           # Jupyter starts a kernel in the folder of the notebook
+        self.project = Project(_default_name(session), self.library)
         self.client = Client(session or f"notebook {uuid.uuid4().hex[:8]}")
         self.current = None                          # PLC that RUN, SHOW, ... act on
         self.panels = {}                             # cell id -> open panels and viewers
+        if getattr(self, "comm_manager", None):      # not in the demo page
+            self.comm_manager.register_target("plc-library", self._library_opened)
+
+    def _library_opened(self, comm, _msg):
+        """The library sidebar of JupyterLab asks through this channel."""
+        from .librarian import Librarian
+        librarian = Librarian(self.library.folder)
+
+        def answer(msg):
+            request = msg["content"]["data"]
+            comm.send(dict(librarian.handle(request), id=request.get("id")))
+        comm.on_msg(answer)
 
     # -- execution -------------------------------------------------------------------
     async def do_execute(self, code, silent, store_history=True, user_expressions=None, allow_stdin=False, **kwargs):
@@ -100,6 +115,10 @@ class PlcKernel(IPythonKernel):
                                 program=cfg.program)
         self.current = info["name"]
         what = "loaded" if info["changed"] else "unchanged"
+        for name, version in self.project.uses.items():
+            newest = self.library.newest(name)
+            if newest > version and any(c.uses and c.uses[0] == name for c in chunks):
+                self._print(f"This notebook uses {name} V{version}. V{newest} is in your library")
         self._print(f"OK. PLC {info['name']} {what}: {info['state']}, program {info['program']}, "
                     f"cycle {info['cycle_ms']} ms")
 
@@ -179,6 +198,7 @@ class PlcKernel(IPythonKernel):
         names = set(re.findall(r"[A-Za-z_]\w*", code)) - {start}
         for c in self.project.chunks:
             names |= set(re.findall(r"[A-Za-z_]\w*", c.text))
+        names |= set(self.library.names())
         if self.current:
             try:
                 names |= {r["name"] for r in self.client.call("snapshot", name=self.current)["variables"]}

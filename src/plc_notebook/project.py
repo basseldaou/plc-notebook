@@ -1,8 +1,10 @@
 """One notebook = one PLC project. Splits cells into declarations and online commands."""
+import re
 from dataclasses import dataclass, field
 
 from .config import Config, parse_config
 from .engine import STCompileError, STError, compile_st, lex, parse_st
+from .engine.parser import RESERVED
 from .layout import parse_dashboard
 
 DECLARATIONS = ("TYPE", "VAR_GLOBAL", "PROGRAM", "FUNCTION_BLOCK", "FUNCTION", "INTERFACE", "CONFIGURATION")
@@ -22,6 +24,7 @@ class Chunk:
     label: str = ""                 # "In [3]"
     cell_id: str | None = None
     config: Config | None = None
+    uses: tuple | None = None       # (library block, version)
 
 
 @dataclass
@@ -68,10 +71,32 @@ def _split(source):
             text = " " * (col - 1) + source[start:toks[j].pos + len(end)]     # keeps error columns right
             chunks.append(_chunk(t.u, text, line))
             i = j + 1
+        elif t.kind == "id" and t.u == "USES" and toks[i + 1].kind == "id":
+            new, i = _uses(toks, i)
+            chunks += new
         else:
             cmd, i = _command(source, toks, i)
             commands.append(cmd)
     return chunks, commands
+
+
+def _uses(toks, i):
+    """USES FB_Motor V2, FB_Valve V1;   blocks from the user's library"""
+    line, chunks = toks[i].line, []
+    while True:
+        name, version = toks[i + 1], toks[i + 2]
+        if name.kind != "id" or name.u in RESERVED:
+            raise STError("Expected the name of a library block, for example USES FB_Motor V2;", name.line, name.col)
+        if version.kind != "id" or not re.fullmatch(r"V[1-9]\d{0,5}", version.u):
+            raise STError(f"Say which version of {name.text} to use, for example USES {name.text} V1;",
+                          version.line, version.col)
+        chunks.append(Chunk("", line, {("uses", name.u)}, "USES", uses=(name.text, int(version.u[1:]))))
+        i += 3
+        if toks[i].text != ",":
+            break
+    if toks[i].text != ";":
+        raise STError(f"Expected ';' but found '{toks[i].text}'", toks[i].line, toks[i].col)
+    return chunks, i + 1
 
 
 def _chunk(kind, text, line):
@@ -108,7 +133,7 @@ def _command(source, toks, i):
         return Command("WRITE", [source[t.pos:toks[j].pos].strip(), value], t.line), k
     if t.kind != "id" or t.u not in COMMANDS:
         raise STError(f"Unexpected '{t.text}'. A cell holds PROGRAM, FUNCTION_BLOCK, FUNCTION, INTERFACE, TYPE, "
-                      f"VAR_GLOBAL or CONFIGURATION, or online commands: {', '.join(COMMANDS)}, Variable := value;",
+                      f"VAR_GLOBAL, CONFIGURATION or USES, or online commands: {', '.join(COMMANDS)}, Variable := value;",
                       t.line, t.col)
     if t.u == "DASHBOARD":
         layout, j = parse_dashboard(toks, i)
@@ -140,8 +165,9 @@ def _command(source, toks, i):
 class Project:
     """All declarations of a notebook, in the order their cells were first run."""
 
-    def __init__(self, default_name):
+    def __init__(self, default_name, library=None):
         self.default_name = default_name
+        self.library = library          # blocks.UserLibrary
         self.chunks = []
 
     def update(self, new, cell_id, label):
@@ -169,11 +195,31 @@ class Project:
     def has_program(self):
         return any(c.kind == "PROGRAM" for c in self.chunks)
 
+    @property
+    def uses(self):
+        """Library blocks this notebook asks for -> {name: version}"""
+        return dict(c.uses for c in self.chunks if c.uses)
+
+    def declared(self):
+        return {n for c in self.chunks for kind, n in c.keys if kind in ("pou", "type")}
+
+    def library_blocks(self):
+        return self.library.resolve(self.uses, self.declared()) if self.library and self.uses else []
+
+    def _library_hint(self):
+        """Library blocks that the notebook mentions without a USES."""
+        if not self.library:
+            return ""
+        used = {t.u for c in self.chunks if c.kind != "CONFIGURATION" for t in lex(c.text) if t.kind == "id"}
+        known = self.declared() | {n.upper() for n in self.uses}
+        found = [f"{n} V{self.library.newest(n)}" for n in self.library.names() if n.upper() in used - known]
+        return f"\nIn your library. Add this to a cell and run it:  USES {', '.join(found)};" if found else ""
+
     def assemble(self):
         """-> (source, origins); origins = [(first line, label, line in cell)]."""
         parts, origins, line = [], [], 1
-        for c in self.chunks:
-            if c.kind == "CONFIGURATION":
+        for c in self.chunks + self.library_blocks():
+            if c.kind in ("CONFIGURATION", "USES"):
                 continue
             parts.append(c.text)
             origins.append((line, c.label, c.line))
@@ -195,7 +241,8 @@ class Project:
                 text = _format(line, col, msg, source)
                 msgs.append(text.replace(f"line {line}:", f"{label}, line {cell_line}:", 1) if label else msg)
             n = len(msgs)
-            raise CellError(f"Build failed: {n} error{'s' if n > 1 else ''}\n" + "\n".join(msgs)) from None
+            raise CellError(f"Build failed: {n} error{'s' if n > 1 else ''}\n" + "\n".join(msgs)
+                            + self._library_hint()) from None
         if self.has_program():
             progs = info["programs"]
             if cfg.program is None:

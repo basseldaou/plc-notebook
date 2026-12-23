@@ -5,6 +5,7 @@ import unittest
 import helpers
 from plc_notebook.client import Client, stop_runtime
 from plc_notebook.dashboard import Dashboard
+from plc_notebook.engine import VirtualPLC
 from plc_notebook.project import CellError, split_cell
 from plc_notebook.runtime import RuntimeFault
 
@@ -14,6 +15,7 @@ VAR
     On : BOOL;
     Speed : LREAL := 5.0;
     count : INT;
+    Marks : ARRAY[2..3] OF LREAL;
     edge : R_TRIG;
     X1, X2 : AXIS_REF;
     p1, p2 : MC_Power;
@@ -51,6 +53,10 @@ class Language(unittest.TestCase):
                            ("AXES : X;", "needs MIN"),
                            ("SLIDER : a (MIN := 5, MAX := 5);", "MIN must be smaller"),
                            ("GROUP 'a'\nLAMP : a;", "no END_GROUP"),
+                           ("MOTOR : a (MAX := 0);", "MAX must be greater"),
+                           ("CONVEYOR : a (COUNT := n);", "COUNT needs MAX"),
+                           ("CONVEYOR : a (SPEED := n);", "has no option SPEED"),
+                           ("AXES : a, b (MIN := 0, MAX := 9, TARGET := n);", "only one axis"),
                            ("", "is empty")):
             with self.subTest(body), self.assertRaises(CellError) as e:
                 layout(body)
@@ -114,9 +120,46 @@ class Operation(unittest.TestCase):
     def test_input_is_checked_and_displays_cannot_write(self):
         _, sent = self.operate("INPUT : Speed;\nVALUE : count;",
                                [dict(type="write", element=0, value="7.5", id=1), dict(type="write", element=0, value="abc", id=2),
-                                dict(type="write", element=1, value="99", id=3)])
+                                dict(type="write", element=1, value="99", id=3)], seconds=0.8)
         self.assertEqual((self.value("Speed"), self.value("count")), (7.5, 0))
         self.assertTrue(any(m["type"] == "error" and "abc" in m["text"] for m in sent))
+
+    def test_machines_get_their_signals(self):
+        async def build():
+            return Dashboard(self.client, self.plc, layout(
+                "MOTOR 'M' : On (SPEED := Speed);\nMOTOR : Speed;\nCONVEYOR : On (POSITION := Speed, COUNT := count, MAX := 3);"))
+        board = asyncio.run(build())
+        self.assertEqual([p.upper() for p in board.paths], ["SPEED", "ON", "COUNT"])
+        self.assertEqual(board.elements[0]["options"], {"speed": 0})
+        self.assertEqual(board.elements[2]["options"], {"position": 0, "count": 2, "max": 3})
+
+    def test_axis_marks_get_their_signals(self):
+        async def build():
+            return Dashboard(self.client, self.plc, layout(
+                "AXES : X1 (MIN := 0, MAX := 9, TARGET := Speed, HOME := Marks[2], POINTS := Marks);"))
+        board = asyncio.run(build())
+        o = board.elements[0]["options"]
+        self.assertEqual([board.paths[o["target"]], board.paths[o["home"]]], ["Speed", "Marks[2]"])
+        self.assertEqual([(i, board.paths[r]) for i, r in o["points"]], [(2, "Marks[2]"), (3, "Marks[3]")])
+
+    def test_conveyor_example_fills_its_box(self):
+        cells = json.loads((helpers.ROOT / "notebooks" / "01_conveyor.ipynb").read_text(encoding="utf-8"))["cells"]
+        plc = VirtualPLC(next(s for s in ("".join(c["source"]) for c in cells) if s.startswith("PROGRAM")), verbose=False)
+
+        def run(seconds):
+            for _ in range(seconds * 100):
+                plc.scan()
+            return [plc[f"PLC_PRG.{n}"] for n in ("Motor", "counter.CV", "Full")]
+        for _ in range(2):                           # the second box works like the first one
+            plc.set("StartBtn", True)
+            plc.scan()
+            plc.set("StartBtn", False)
+            self.assertEqual(run(2), [True, 0, False])
+            self.assertEqual(run(8), [False, 3, True])
+            plc.set("StopBtn", True)
+            plc.scan()
+            plc.set("StopBtn", False)
+            self.assertEqual(run(1), [False, 0, False])
 
     def test_wrong_variables_are_reported_before_display(self):
         for body, text in (("LAMP : Speed;", "line 2: Speed must be of type BOOL, but it is LREAL"),
@@ -124,7 +167,13 @@ class Operation(unittest.TestCase):
                            ("STATES : p1;", "of type AXIS_REF, but it is MC_POWER"),
                            ("TREND : On;", "a number"),
                            ("VALUE : X1;", "a single value"),
-                           ("BUTTON : On (ENABLE := count);", "count must be of type BOOL")):
+                           ("BUTTON : On (ENABLE := count);", "count must be of type BOOL"),
+                           ("MOTOR : X1;", "a BOOL or a number"),
+                           ("MOTOR : On (SPEED := On);", "On must be a number"),
+                           ("CONVEYOR : Speed;", "of type BOOL"),
+                           ("AXES : X1 (MIN := 0, MAX := 9, POINTS := Speed);", "must be an ARRAY of numbers"),
+                           ("AXES : X1 (MIN := 0, MAX := 9, POINTS := Marks[2]);", "must be an ARRAY of numbers"),
+                           ("AXES : X1 (MIN := 0, MAX := 9, HOME := On);", "On must be a number")):
             with self.subTest(body), self.assertRaises(RuntimeFault) as e:
                 async def build():
                     Dashboard(self.client, self.plc, layout(body))

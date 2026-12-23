@@ -23,10 +23,15 @@ KINDS = {
     "VALUE": Kind("VALUE 'Position' : X.ActualPosition (UNIT := 'mm');", {"UNIT": "text", "DECIMALS": "number"}, "value"),
     "INPUT": Kind("INPUT 'Velocity' : Speed (MIN := 0, MAX := 500);", {**_SCALE, **_COMMON}, "value"),
     "SLIDER": Kind("SLIDER 'Override' : Percent (MIN := 0, MAX := 100);", {**_SCALE, **_COMMON}, "number"),
-    "AXES": Kind("AXES 'Machine' : X1, X2 (MIN := 0, MAX := 500);", _SCALE, "AXIS_REF", 4),
+    "AXES": Kind("AXES 'Machine' : X1, X2 (MIN := 0, MAX := 500);",
+                 {**_SCALE, "TARGET": "signal", "HOME": "signal", "POINTS": "points"}, "AXIS_REF", 4),
     "STATES": Kind("STATES 'Master' : X1;", {}, "AXIS_REF"),
     "TREND": Kind("TREND 'Velocity' : X1.ActualVelocity, X2.ActualVelocity (SECONDS := 10);",
                   {**_SCALE, "SECONDS": "number"}, "number", 3),
+    "MOTOR": Kind("MOTOR 'Drive' : Motor (SPEED := Speed, MAX := 100, UNIT := '%');",
+                  {"SPEED": "signal", "MAX": "number", "UNIT": "text"}, "motor"),
+    "CONVEYOR": Kind("CONVEYOR 'Line' : Motor (POSITION := Bottle, COUNT := Bottles, MAX := 6);",
+                     {"POSITION": "signal", "COUNT": "signal", "MAX": "number"}, "BOOL"),
 }
 _REQUIRED = {"SLIDER": ("MIN", "MAX"), "AXES": ("MIN", "MAX")}
 MEMBERS = {
@@ -95,7 +100,7 @@ class _Reader:
     def option(self, name, kind):
         if kind == "text":
             return self.next().val if self.t.kind == "str" else self.fail(f"{name} needs a text, for example 'mm'")
-        if kind == "variable":
+        if kind in ("variable", "signal", "points"): # a BOOL, a number, an array of numbers
             return self.variable()
         if kind == "color":
             if self.t.u not in _COLORS:
@@ -175,9 +180,15 @@ def _element(r):
             r.fail(f"{word.u} needs {name}, for example {kind.example}", word)
     if "min" in o and "max" in o and o["min"] >= o["max"]:
         r.fail("MIN must be smaller than MAX", word)
+    if word.u in ("MOTOR", "CONVEYOR") and o.get("max", 1) <= 0:
+        r.fail("MAX must be greater than 0", word)
+    if "count" in o and "max" not in o:
+        r.fail(f"COUNT needs MAX, the number that fills the box, for example {kind.example}", word)
+    if word.u == "AXES" and len(e["names"]) > 1 and o.keys() & {"target", "home", "points"}:
+        r.fail("TARGET, HOME and POINTS need an AXES element with only one axis", word)
     if o.get("seconds", 1) <= 0:
         r.fail("SECONDS must be greater than 0", word)
     if not 0 <= o.get("decimals", 0) <= 9 or o.get("decimals", 0) % 1:
         r.fail("DECIMALS is a whole number from 0 to 9", word)
-    e["text"] = e["text"] or ("" if word.u in ("AXES", "TREND") else e["names"][0])
+    e["text"] = e["text"] or ("" if word.u in ("AXES", "TREND", "CONVEYOR") else e["names"][0])
     return e

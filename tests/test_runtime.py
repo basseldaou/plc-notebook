@@ -77,6 +77,25 @@ class RuntimeTest(unittest.TestCase):
             self.assertEqual((info["cycles"], info["time_ms"], info["state"]), (301, 3010, "STOP"))
             self.assertEqual(values(self.a, "Step")["delay.Q"], "TRUE")
 
+    def test_retain_survives_reset_and_a_changed_program(self):
+        text = "PROGRAM PLC_PRG\nVAR RETAIN\n  P : ARRAY[1..2] OF LREAL := [1.0, 2.0];\n  Q : %s;\nEND_VAR\nVAR\n  a : INT := 5;\nEND_VAR\n%sEND_PROGRAM"
+        c = Client("retain test")
+        self.addCleanup(c.close)
+
+        def load(kind, body=""):
+            c.call("download", name="Retain", source=text % (kind, body), origins=[], cycle_ms=10, program="PLC_PRG")
+
+        def values():
+            return [r[1] for r in c.call("values", name="Retain", paths=["P[1]", "P[2]", "Q", "a"])["rows"]]
+        load("INT")
+        c.call("write", name="Retain", items=[["P[1]", "7.5"], ["Q", "3"], ["a", "9"]])
+        c.call("control", name="Retain", action="reset")
+        self.assertEqual(values(), [7.5, 2.0, 3, 5])
+        load("INT", ";\n")
+        self.assertEqual(values(), [7.5, 2.0, 3, 5])
+        load("DINT")                                 # another type: starts new
+        self.assertEqual(values(), [7.5, 2.0, 0, 5])
+
     def test_step_needs_stop(self):
         load(self.a, "Busy")
         with self.assertRaisesRegex(RuntimeFault, "Stop the PLC"):
