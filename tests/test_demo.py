@@ -50,7 +50,13 @@ async def main():
             report[book["name"]]["online"] = all(d["online"] for d in net["devices"])
             browser.restart("13_ethercat_winder")
             browser.restart("14_ethercat_unwinder")
-        if book["name"] not in ("01_conveyor", "11_profinet_filler", "13_ethercat_winder", "14_ethercat_unwinder"):      # the next notebook needs these
+        if book["name"] == "18_canopen_tank":
+            await asyncio.sleep(1.5)
+            net = browser.Client("t").call("network", name="Water")
+            report[book["name"]]["online"] = all(d["online"] for d in net["devices"])
+            browser.restart("16_canopen_station")
+            browser.restart("17_canopen_pump")
+        if book["name"] not in ("01_conveyor", "11_profinet_filler", "13_ethercat_winder", "14_ethercat_unwinder", "16_canopen_station", "17_canopen_pump"):      # the next notebook needs these
             browser.restart(book["name"])
     report["left"] = [p["name"] for p in browser.Client("t").call("list")]
     print(json.dumps(report))
@@ -83,6 +89,7 @@ class DemoPage(unittest.TestCase):
         self.assertEqual(report["motor"]["running"][0]["value"], "TRUE")
         self.assertTrue(report["12_profinet_capper"]["online"])
         self.assertTrue(report["15_ethercat_rewinder"]["online"])
+        self.assertTrue(report["18_canopen_tank"]["online"])
         self.assertIn("T#3s", report["01_conveyor"]["html"])
 
 

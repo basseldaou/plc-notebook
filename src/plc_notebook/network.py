@@ -2,7 +2,7 @@
 
 A network is simulated telegram by telegram on its own clock: the sender builds the bytes, the receiver reads its values
 from them. What the wire shows is therefore exactly what the PLCs have exchanged. This file holds what all protocols
-share; net_profinet.py and net_ethercat.py hold how each one works.
+share; net_profinet.py, net_ethercat.py and net_canopen.py hold how each one works.
 """
 import base64
 import json
@@ -142,7 +142,7 @@ class Device(Station):
 
 class Network:
     """One network. It lives in the runtime, like the PLCs."""
-    order, max_bytes = "big", 1000
+    order, max_bytes, link = "big", 1000, 1          # link: kind of network in a file for Wireshark, 1: Ethernet
 
     def __init__(self, spec, plcs, owner, digest):
         self.spec, self.plcs, self.owner, self.digest = spec, plcs, owner, digest
@@ -230,8 +230,11 @@ class Network:
             rows = []
             for rec in found[-limit:]:
                 protocol, info = self.summary(rec)              # not explain: that takes ten times as long
-                rows.append([rec.no, round(rec.t, 4), rec.a, rec.b, protocol, len(rec.frame), info, rec.kind])
+                rows.append([rec.no, round(rec.t, 4), rec.a, rec.b, protocol, self.size(rec), info, rec.kind])
             return dict(rows=rows, last=self.count, state=self.state())
+
+    def size(self, rec):
+        return len(rec.frame)
 
     def text_of(self, value, ts):
         enums = {k: v for p in list(self.plcs.values()) if p.plc for k, v in p.plc.enums.items()} if ts.startswith("ENUM:") else {}
@@ -248,7 +251,7 @@ class Network:
     def pcap(self):
         """All stored telegrams as a file for Wireshark, base64"""
         with self.lock:
-            out = [struct.pack("<IHHiIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1)]
+            out = [struct.pack("<IHHiIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, self.link)]
             for rec in sorted([*self.news, *self.steady], key=lambda r: r.no):
                 fraction, whole = math.modf(self.started + rec.t / 1000)
                 out.append(struct.pack("<IIII", int(whole), int(fraction * 1e6), len(rec.frame), len(rec.frame)) + rec.frame)
@@ -281,14 +284,15 @@ class Network:
                                 value = "?"
                         signals.append([f"{sender.name}.{source}", f"{receiver.name}.{goal}", kind, value, place])
                 devices.append(dict(card(d, self.roles[1]), state=d.state, text=d.text, plugged=d.plugged, online=d.online, detail=d.detail, signals=signals))
-            return dict(name=self.name, protocol=self.spec["protocol"], title=self.title, find=self.find, chain=self.chain,
+            return dict(name=self.name, protocol=self.spec["protocol"], title=self.title, find=self.find, shape=self.shape,
                         controller=card(self.controller, self.roles[0]), devices=devices, time=self.t, count=self.count)
 
 
 def make_network(spec, *args):
+    from .net_canopen import CanopenNetwork
     from .net_ethercat import EthercatNetwork
     from .net_profinet import ProfinetNetwork
-    return {"PROFINET": ProfinetNetwork, "ETHERCAT": EthercatNetwork}[spec["protocol"]](spec, *args)
+    return {"PROFINET": ProfinetNetwork, "ETHERCAT": EthercatNetwork, "CANOPEN": CanopenNetwork}[spec["protocol"]](spec, *args)
 
 
 def digest(spec):

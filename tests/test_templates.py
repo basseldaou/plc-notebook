@@ -28,7 +28,7 @@ class Templates(unittest.TestCase):
         for t in TEMPLATES.values():
             with self.subTest(t["id"]):
                 code = fill(t["code"], t.get("unitName", t["name"]))
-                if t["id"] in ("network", "ethercat"):
+                if t["id"] in ("network", "ethercat", "canopen"):
                     self.assertEqual(split_cell(code)[0][0].network["name"], "Line")
                     continue
                 plc = VirtualPLC(code + ("" if t["id"] == "program" else MAIN), verbose=False)

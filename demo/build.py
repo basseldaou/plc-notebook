@@ -70,11 +70,18 @@ EXAMPLES = {
                              "This drive gets its orders from the **EtherCAT** tab. Open that one and press **Start**."),
     "15_ethercat_rewinder": ("Rewinder PLC", "The second drive of the EtherCAT example.",
                              "This drive gets its orders from the **EtherCAT** tab. Open that one and press **Start**."),
+    "16_canopen_station": ("CANopen", "A pump and a level sensor on one bus. See who may send first, down to the single bit.",
+                           "Press **Start** and wait until the tank is filled. Then unplug the cable of the **tank**: the station stops the pump, so nothing overflows."),
+    "17_canopen_pump": ("Pump PLC", "The pump of the CANopen example.",
+                        "This pump gets its orders from the **CANopen** tab. Open that one and press **Start**."),
+    "18_canopen_tank": ("Tank PLC", "The tank and level sensor of the CANopen example.",
+                        "This tank is filled from the **CANopen** tab. Open that one and press **Start**."),
 }
 
 # These work with the PLC of another example, which has to start first.
 NEEDS = {"02_operator": ["01_conveyor"], "11_profinet_filler": ["12_profinet_capper"],
-         "13_ethercat_winder": ["14_ethercat_unwinder", "15_ethercat_rewinder"]}
+         "13_ethercat_winder": ["14_ethercat_unwinder", "15_ethercat_rewinder"],
+         "16_canopen_station": ["17_canopen_pump", "18_canopen_tank"]}
 
 
 def read(path):

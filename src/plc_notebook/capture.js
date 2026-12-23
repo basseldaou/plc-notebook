@@ -7,7 +7,13 @@ const el = (tag, props = {}, ...kids) => {
   return e;
 };
 const setText = (e, t) => { if (e.textContent !== t) e.textContent = t; };
-const KIND = { "PN-DCP": "dcp", "ARP": "arp", "PNIO-CM": "cm", "PNIO": "io", "PNIO-AL": "alarm" };       // colours; EtherCAT has only one protocol, so there the kind of telegram counts
+const KIND = { "PN-DCP": "dcp", "ARP": "arp", "PNIO-CM": "cm", "PNIO": "io", "PNIO-AL": "alarm",
+  "NMT": "dcp", "SDO": "cm", "PDO": "io", "SYNC": "io", "HB": "arp" };       // colours; EtherCAT has only one protocol, so there the kind of telegram counts
+// What the button for the cable does: [unplug, plug in]
+const CABLE = {
+  star: ["Simulates a broken cable. The connection is lost after the watchdog time", "The controller finds the device again by its name"],
+  chain: ["Simulates a broken cable. The slaves behind it are cut off, too", "The master finds the slave again and starts it"],
+  bus: ["Takes only this node off the bus. It counts as lost when its heartbeat is missing for twice the time", "The manager finds the node again, sets it up and starts it"] };
 const STATE = { wait: "Waiting", search: "Searching", connect: "Starting", data: "Data exchange", error: "Configuration error" };
 const WHAT = [["news", "Start and changes"], ["setup", "Only start and alarms"], ["all", "All telegrams"]];
 
@@ -49,7 +55,8 @@ function render({ model, el: root }) {
     if (map.dataset.key !== key) {
       map.dataset.key = key;
       cards.clear();
-      map.classList.toggle("chain", state.chain);         // EtherCAT: one behind the other
+      map.classList.remove("star", "chain", "bus");
+      map.classList.add(state.shape);         // EtherCAT: one behind the other. CAN: all on one cable
       find.placeholder = `Find, such as ${state.find} or ${state.devices[0].name}`;
       const station = s => {
         const parts = { plc: el("span", { className: "plcn-plc" }), text: el("div", { className: "plcn-text" }) };
@@ -65,7 +72,13 @@ function render({ model, el: root }) {
         p.node.append(p.plug);
         return el("div", { className: "plcn-branch" }, p.line, p.node);
       });
-      map.replaceChildren(station(c).node, el("div", { className: "plcn-devices" }, ...devices));
+      const first = station(c);
+      if (state.shape === "bus") {
+        first.line = el("div", { className: "plcn-line" });
+        const end = () => el("span", { textContent: "120 Ω", title: "A resistor at each end of the cable. Without it, the signals would be reflected there" });
+        map.replaceChildren(el("div", { className: "plcn-devices" }, el("div", { className: "plcn-branch" }, first.line, first.node), ...devices),
+          el("div", { className: "plcn-bus" }, end(), el("i"), end()));
+      } else map.replaceChildren(first.node, el("div", { className: "plcn-devices" }, ...devices));
     }
     const plc = (p, s) => { setText(p.plc, s.plc || "OFF"); p.plc.className = "plcn-plc " + (s.plc || "off").toLowerCase(); };
     plc(cards.get(c.name), c);
@@ -74,7 +87,7 @@ function render({ model, el: root }) {
       plc(p, d);
       p.plugged = d.plugged;
       setText(p.plug, d.plugged ? "Unplug cable" : "Plug in cable");
-      p.plug.title = d.plugged ? state.chain ? "Simulates a broken cable. The slaves behind it are cut off, too" : "Simulates a broken cable. The connection is lost after the watchdog time" : state.chain ? "The master finds the slave again and starts it" : "The controller finds the device again by its name";
+      p.plug.title = CABLE[state.shape][d.plugged ? 0 : 1];
       p.line.className = `plcn-line ${d.state}${d.plugged ? "" : " cut"}`;
       setText(p.text, `${d.state === "data" && !d.online ? "Connected, a PLC is in STOP" : STATE[d.state]}${d.text ? ": " + d.text : ""}\n${d.detail}`);
       p.text.classList.toggle("bad", d.state === "error");
@@ -89,7 +102,7 @@ function render({ model, el: root }) {
   const fits = r => !words || r.join(" ").toLowerCase().includes(words);
   function line(r) {
     const [no, t, from, to, protocol, size, info, kind] = r;
-    const tr = el("tr", { className: KIND[protocol] ?? (kind === "setup" ? "cm" : kind) }, ...[no, (t / 1000).toFixed(state.chain ? 6 : 4), from, to, protocol, size, info].map(textContent => el("td", { textContent })));
+    const tr = el("tr", { className: kind === "alarm" ? kind : KIND[protocol] ?? (kind === "setup" ? "cm" : kind) }, ...[no, (t / 1000).toFixed(state.shape === "chain" ? 6 : 4), from, to, protocol, size, info].map(textContent => el("td", { textContent })));
     tr.dataset.no = no;
     tr.classList.toggle("chosen", no === chosen);
     return tr;
@@ -153,7 +166,7 @@ function render({ model, el: root }) {
       cells.forEach((c, k) => c.classList.toggle("on", k >= field.at[0] && k < field.at[1]));
       const [a, b] = field.at, n = b - a;
       meaning.replaceChildren(el("b", { textContent: field.n + (field.v ? ": " + field.v : "") }),
-        ` (${n === 1 ? `byte ${a}` : `bytes ${a} to ${b - 1}`}) `, field.e || (path ? `Part of ${path}.` : ""));
+        n ? ` (${n === 1 ? `byte ${a}` : `bytes ${a} to ${b - 1}`}) ` : ". ", field.e || (path ? `Part of ${path}.` : ""));
     };
     const tree = (fields, path, depth) => el("ul", {}, ...fields.map(f => {
       const id = `${path}/${f.n}`, label = el("button", { type: "button", className: "plcn-field" }, el("span", { textContent: f.n }), f.v ? el("b", { textContent: f.v }) : null);
@@ -184,7 +197,7 @@ function render({ model, el: root }) {
     if (msg.type === "data") {
       state = msg.state;
       setText(title, `${state.title} network ${state.name}`);
-      setText(counter, `${state.count.toLocaleString("en-US")} telegrams`);
+      setText(counter, `${state.count.toLocaleString("en-US")} telegrams${state.note ? ", " + state.note : ""}`);
       box.classList.remove("lost");
       drawMap();
       if (what.value !== msg.what) what.value = msg.what;

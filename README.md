@@ -121,6 +121,7 @@ underlined letter:
 | Alt+T, M | Interface method |
 | Alt+T, N | PROFINET network |
 | Alt+T, E | EtherCAT network |
+| Alt+T, C | CANopen network |
 
 - A template goes into the current cell if it is empty, otherwise into a new cell below.
 - A property or method goes into the interface or function block that contains the cursor. In a function block it comes
@@ -324,7 +325,7 @@ Between two points the slave starts and ends at rest. With `Linear := TRUE` it m
 
 ## Network
 
-Two or more virtual PLCs can exchange signals through a simulated network: **PROFINET** or **EtherCAT**.
+Two or more virtual PLCs can exchange signals through a simulated network: **PROFINET**, **EtherCAT** or **CANopen**.
 Each PLC has its own notebook. Only the notebook of the controller describes the network.
 
 ### PROFINET
@@ -365,9 +366,31 @@ END_NETWORK
 - **WATCHDOG:** a slave that gets no outputs for this long sets them to 0. Default: `T#100ms`. It must be longer than two cycles.
 - **Loss:** the master notices a missing slave in the same cycle, by the working counter.
 
-### Rules for both
+### CANopen
 
-- **Names:** the names in front of the dots are those behind `CONFIGURATION`. A network has one controller or master and up to 8 devices or slaves.
+Example: `16_canopen_station.ipynb` with `17_canopen_pump.ipynb` and `18_canopen_tank.ipynb`.
+
+```
+NETWORK Water : CANOPEN
+  MANAGER Station (BITRATE := 250, CYCLE := T#50ms, HEARTBEAT := T#200ms);
+  NODE Pump (ID := 2)
+    Station.SetSpeed => Pump.SetSpeed;
+    Pump.ActSpeed    => Station.PumpSpeed;
+    ONLINE           => Station.PumpOnline;
+  END_NODE
+END_NETWORK
+```
+
+- **Bus:** all nodes hang on one cable. If the cable of a node is unplugged, only this node is lost.
+- **ID:** number of the node, 2 to 127. The manager is node 1. Without `ID`, the next free number is used. If several nodes want to send at once, the lowest identifier goes first.
+- **BITRATE:** 50, 125, 250, 500, 800 or 1000 kbit/s. Default: 250.
+- **CYCLE:** beat in which the signals are exchanged, `T#5ms` to `T#1s`. Default: `T#50ms`. If the bus is too slow for the signals, there is an error message.
+- **HEARTBEAT:** time between two signs of life, `T#50ms` to `T#5s`. Default: `T#200ms`. After twice this time without one, the partner counts as lost.
+- **Limit:** 4 telegrams of 8 bytes for each node and direction.
+
+### Rules for all networks
+
+- **Names:** the names in front of the dots are those behind `CONFIGURATION`. A network has one controller, master or manager and up to 8 devices, slaves or nodes.
 - **Signals:** `BOOL`, numbers, `TIME` and enumerations. Both sides need the same type. For arrays, name one element: `buf[2]`.
 - **ONLINE:** TRUE while the partner is connected and its PLC is in RUN.
 - **If something fails:** with a lost connection, or if the partner is not in RUN, all received values become 0. A lost
@@ -383,18 +406,19 @@ END_NETWORK
 - **List:** *Start and changes* leaves out the cyclic telegrams that repeat the same values. *All telegrams* shows them too.
 - **Explanation:** click a telegram to see what it is for. Click a field or a byte to see what it means.
 - **Save for Wireshark:** saves the stored telegrams as a `.pcap` file: the last 5,000 with news and the last 20,000 repetitions.
+  For CANopen, choose **Decode As… > CANopen** in Wireshark.
 
 ### What is real and what is simulated
 
 The telegrams have the real format, byte for byte. They exist only in the memory of the runtime; nothing reaches a network
 card, and real devices cannot be connected. Travel times are assumed values.
 
-| | PROFINET | EtherCAT |
-|---|---|---|
-| Included | DCP, ARP, the connection by DCE/RPC, cyclic data (RT class 1), the alarm when the watchdog expires | Addressing, states INIT to OP, sync managers, FMMUs, watchdog, cyclic data by LRW, working counter |
-| Missing | Parameter records, diagnosis alarms, clock synchronization (IRT), neighbour detection (LLDP) | Mailbox (CoE), distributed clocks, ring wiring |
-| Simplified | Cyclic data starts only when the device is ready. Real stations already send it while they connect | A status byte in front of the signals says whether the PLC of the sender is in RUN. EtherCAT itself has nothing for this |
-| Vendor ID | `0xFFFF`, belongs to no manufacturer | `0xFFFFFFFF`, belongs to no manufacturer |
+| | PROFINET | EtherCAT | CANopen |
+|---|---|---|---|
+| Included | DCP, ARP, the connection by DCE/RPC, cyclic data (RT class 1), the alarm when the watchdog expires | Addressing, states INIT to OP, sync managers, FMMUs, watchdog, cyclic data by LRW, working counter | Arbitration, stuff bits, checksum, bus load, NMT, SDO, PDO with SYNC, heartbeat, emergency telegrams, monitoring of the confirmation |
+| Missing | Parameter records, diagnosis alarms, clock synchronization (IRT), neighbour detection (LLDP) | Mailbox (CoE), distributed clocks, ring wiring | Damaged telegrams and error counters, PDOs sent on change, SDOs with more than 4 bytes, electronic data sheets (EDS), CAN FD |
+| Simplified | Cyclic data starts only when the device is ready. Real stations already send it while they connect | A status byte in front of the signals says whether the PLC of the sender is in RUN. EtherCAT itself has nothing for this | If nobody confirms a telegram, the message appears once instead of endless repetitions. A STOP of the PLC is reported with the error code `0x6200` |
+| Vendor ID | `0xFFFF`, belongs to no manufacturer | `0xFFFFFFFF`, belongs to no manufacturer | `0`, belongs to no manufacturer |
 
 ## Signal viewer
 

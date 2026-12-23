@@ -26,7 +26,8 @@ _WORDS = sorted(RESERVED | set(BUILTINS) | {s["text"] for s in STD_FBS.values()}
                  "PRIORITY", "GET", "SET", "TRUE", "FALSE", "BOOL", "INT", "DINT", "REAL", "LREAL", "TIME", "STRING", "WORD",
                  "BYTE", "UINT", "UDINT", "END_DASHBOARD", "GROUP", "END_GROUP", "COLOR", "ENABLE", "UNIT", "DECIMALS",
                  "SECONDS", "USES", "RECIPE", "END_RECIPE", "NETWORK", "END_NETWORK", "PROFINET", "CONTROLLER", "DEVICE", "END_DEVICE", "UPDATE", "WATCHDOG", "ONLINE",
-                 "ETHERCAT", "MASTER", "SLAVE", "END_SLAVE", "CYCLE"} | set(KINDS))
+                 "ETHERCAT", "MASTER", "SLAVE", "END_SLAVE", "CYCLE",
+                 "CANOPEN", "MANAGER", "NODE", "END_NODE", "BITRATE", "HEARTBEAT", "ID"} | set(KINDS))
 
 
 def _default_name(session):

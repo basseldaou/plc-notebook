@@ -281,7 +281,7 @@ function render({ model, el: root }) {
     const tanks = e.refs.map((_, k) => ({ shell: svg("path", { class: "steel" }), store: svg("path", { class: `fluid i${k % 4}` }), pipe: svg("path", { class: "pipe" }),
       flow: svg("path", { class: `flow i${k % 4}` }), valve: svg("path", { d: UP, class: "valve" }), name: svg("text", { class: "dim", "text-anchor": "middle", y: 14 }, labels[k]) }));
     const outPipe = svg("path", { class: "pipe" }), outFlow = svg("path", { class: "flow product" }), outValve = svg("path", { d: VALVE, class: "valve" });
-    const outText = svg("text", { class: "dim" }, "To filling"), arrow = svg("path", { class: "tip" });
+    const outText = svg("text", { class: "dim" }, "Outlet"), arrow = svg("path", { class: "tip" });
     const legs = svg("path", { class: "leg" }), jacket = svg("path", { class: "jacket" }), shell = svg("path", { class: "tank" }), inside = svg("path");
     const liquid = svg("path", { class: "fluid product" });
     const shaft = svg("path", { class: "shaft" }), wings = [0, 1].map(() => svg("path", { class: "wing" })), motor = svg("g", {},

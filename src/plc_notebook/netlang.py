@@ -17,14 +17,27 @@ With EtherCAT, all slaves share one telegram, so the time belongs to the master:
         ...
       END_SLAVE
     END_NETWORK
+
+With CANopen, all nodes hang on one bus and have a number:
+
+    NETWORK Water : CANOPEN
+      MANAGER Station (BITRATE := 250, CYCLE := T#50ms, HEARTBEAT := T#200ms);
+      NODE Pump (ID := 2)
+        ...
+      END_NODE
+    END_NETWORK
 """
 from .engine.parser import RESERVED
 from .layout import _Reader
 
-PROTOCOLS = {"PROFINET": ("CONTROLLER", "DEVICE"), "ETHERCAT": ("MASTER", "SLAVE")}
+PROTOCOLS = {"PROFINET": ("CONTROLLER", "DEVICE"), "ETHERCAT": ("MASTER", "SLAVE"), "CANOPEN": ("MANAGER", "NODE")}
 UPDATES = (1, 2, 4, 8, 16, 32, 64, 128, 256, 512)    # ms; PROFINET halves and doubles
 MAX_DEVICES = 8
-MAX_CYCLE, MAX_WATCHDOG = 100, 5000                  # ms; EtherCAT
+MAX_WATCHDOG = 5000                                  # ms; EtherCAT
+BITRATES = (50, 125, 250, 500, 800, 1000)            # kbit/s; CANopen
+# options of the head: {protocol: {name: (default, lowest, highest) in ms, or (default, possible numbers)}}
+HEAD = {"PROFINET": {}, "ETHERCAT": {"CYCLE": (10, 1, 100)},
+        "CANOPEN": {"BITRATE": (250, BITRATES), "CYCLE": (50, 5, 1000), "HEARTBEAT": (200, 50, 5000)}}
 
 
 def parse_network(toks, i):
@@ -39,8 +52,7 @@ def parse_network(toks, i):
         r.fail(f"Unknown protocol {protocol.text}. Possible: {', '.join(PROTOCOLS)}", protocol)
     net = dict(name=name.text, protocol=protocol.u, controller="", devices=[])
     head, part = PROTOCOLS[protocol.u]
-    if protocol.u == "ETHERCAT":
-        net["cycle"] = 10
+    net.update((name.lower(), option[0]) for name, option in HEAD[protocol.u].items())
     targets = {}                                     # what the network writes -> line
     while not r.take("END_NETWORK"):
         t = r.t
@@ -52,16 +64,8 @@ def parse_network(toks, i):
             if net["controller"]:
                 r.fail(f"A {protocol.u} network has one {head}", t)
             net["controller"] = _plc(r)
-            if protocol.u == "ETHERCAT" and r.take("("):
-                option = r.next()
-                if option.u != "CYCLE":
-                    r.fail(f"MASTER has no option {option.text}. Option: CYCLE", option)
-                r.expect(":=")
-                value = r.next()
-                if value.kind != "time" or not 1 <= value.val <= MAX_CYCLE:
-                    r.fail(f"CYCLE is a time from T#1ms to T#{MAX_CYCLE}ms", value)
-                net["cycle"] = value.val
-                r.expect(")")
+            if HEAD[protocol.u] and r.take("("):
+                _head_options(r, net, head)
             r.expect(";")
         elif r.take(part):
             if not net["controller"]:
@@ -78,6 +82,24 @@ def parse_network(toks, i):
     return net, r.i
 
 
+def _head_options(r, net, head):
+    known = HEAD[net["protocol"]]
+    while True:
+        option = r.next()
+        if option.u not in known:
+            r.fail(f"{head} has no option {option.text}. Option{'s' if len(known) > 1 else ''}: {', '.join(known)}", option)
+        r.expect(":=")
+        value, limits = r.next(), known[option.u][1:]
+        if len(limits) == 2 and (value.kind != "time" or not limits[0] <= value.val <= limits[1]):
+            r.fail(f"{option.u} is a time from T#{limits[0]}ms to T#{limits[1]}ms", value)
+        if len(limits) == 1 and (value.kind != "int" or value.val not in limits[0]):
+            r.fail(f"{option.u} is one of {', '.join(map(str, limits[0]))} (kbit/s)", value)
+        net[option.u.lower()] = value.val
+        if not r.take(","):
+            break
+    r.expect(")")
+
+
 def _plc(r):
     if r.t.kind != "id" or r.t.u in RESERVED:
         r.fail("Expected the name of a PLC. It is the name behind CONFIGURATION")
@@ -89,14 +111,25 @@ def _device(r, net, targets, start, part):
     if name.upper() in {net["controller"].upper(), *(d["name"].upper() for d in net["devices"])}:
         r.fail(f"{name} is already in this network", start)
     # signals: [from, to, line]; out = from the controller to the device
-    ethercat = part == "SLAVE"
+    ethercat, canopen = part == "SLAVE", part == "NODE"
     d = dict(name=name, update=net.get("cycle", 16), watchdog=100 if ethercat else 3, line=start.line, out=[], into=[], online=[], alive=[])
+    if canopen:                                      # the manager is node 1
+        used = {x["id"]: x["name"] for x in net["devices"]}
+        d["id"] = next(k for k in range(2, 128) if k not in used)
     if r.take("("):
         while True:
             option = r.next()
             r.expect(":=")
             value = r.next()
-            if option.u == "UPDATE" and not ethercat:
+            if canopen:
+                if option.u != "ID":
+                    r.fail(f"NODE has no option {option.text}. Option: ID", option)
+                if value.kind != "int" or not 2 <= value.val <= 127:
+                    r.fail("ID is the number of the node, 2 to 127. The manager has number 1", value)
+                if value.val in used:
+                    r.fail(f"{used[value.val]} already has the ID {value.val}", value)
+                d["id"] = value.val
+            elif option.u == "UPDATE" and not ethercat:
                 if value.kind != "time" or value.val not in UPDATES:
                     r.fail(f"UPDATE is one of T#1ms, T#2ms, T#4ms and so on up to T#{UPDATES[-1]}ms", value)
                 d["update"] = value.val

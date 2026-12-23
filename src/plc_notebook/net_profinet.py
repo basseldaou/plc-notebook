@@ -55,7 +55,7 @@ class ProfinetDevice(Device):
 
 
 class ProfinetNetwork(Network):
-    title, roles, find, chain = "PROFINET", ("Controller", "Device"), "DCP", False
+    title, roles, find, shape = "PROFINET", ("Controller", "Device"), "DCP", "star"
     max_bytes = pn.MAX_DATA - 4
 
     def __init__(self, *args):

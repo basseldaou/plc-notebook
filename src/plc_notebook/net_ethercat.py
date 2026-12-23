@@ -61,7 +61,7 @@ class Slave(Device):
 
 
 class EthercatNetwork(Network):
-    title, roles, find, chain = "EtherCAT", ("Master", "Slave"), "LRW", True
+    title, roles, find, shape = "EtherCAT", ("Master", "Slave"), "LRW", "chain"
     order, max_bytes = "little", 700                 # so that both directions of a slave fit into one telegram
 
     def __init__(self, *args):
