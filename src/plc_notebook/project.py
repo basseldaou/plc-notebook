@@ -6,10 +6,11 @@ from .config import Config, parse_config
 from .engine import STCompileError, STError, compile_st, lex, parse_st
 from .engine.parser import RESERVED
 from .layout import parse_dashboard
+from .netlang import parse_network
 from .recipes import Recipe, parse_recipe
 
 DECLARATIONS = ("TYPE", "VAR_GLOBAL", "PROGRAM", "FUNCTION_BLOCK", "FUNCTION", "INTERFACE", "CONFIGURATION")
-COMMANDS = ("CONNECT", "RUN", "STOP", "STEP", "RESET", "SHOW", "TRACE", "DASHBOARD", "LOAD")
+COMMANDS = ("CONNECT", "RUN", "STOP", "STEP", "RESET", "SHOW", "TRACE", "DASHBOARD", "LOAD", "CAPTURE")
 
 
 class CellError(Exception):
@@ -27,6 +28,7 @@ class Chunk:
     config: Config | None = None
     uses: tuple | None = None       # (library block, version)
     recipe: Recipe | None = None
+    network: dict | None = None
 
 
 @dataclass
@@ -90,6 +92,14 @@ def _split(source):
             recipe.source = above.rpartition("\n\n")[2].strip() + "\n" * bool(above.strip()) + text
             chunks.append(Chunk(text, t.line, {key}, "RECIPE", recipe=recipe))
             i += 1
+        elif t.kind == "id" and t.u == "NETWORK" and toks[i + 1].kind == "id":
+            k = i
+            net, i = parse_network(toks, i)
+            key = ("network", net["name"].upper())
+            if any(key in c.keys for c in chunks):
+                raise STError(f"This cell has two networks with the name {net['name']}", t.line, t.col)
+            text = source[toks[k].pos:toks[i - 1].pos + len("END_NETWORK")]
+            chunks.append(Chunk(text, t.line, {key}, "NETWORK", network=net))
         else:
             cmd, i = _command(source, toks, i)
             commands.append(cmd)
@@ -149,7 +159,7 @@ def _command(source, toks, i):
         return Command("WRITE", [source[t.pos:toks[j].pos].strip(), value], t.line), k
     if t.kind != "id" or t.u not in COMMANDS:
         raise STError(f"Unexpected '{t.text}'. A cell holds PROGRAM, FUNCTION_BLOCK, FUNCTION, INTERFACE, TYPE, "
-                      f"VAR_GLOBAL, CONFIGURATION, RECIPE or USES, or online commands: {', '.join(COMMANDS)}, Variable := value;",
+                      f"VAR_GLOBAL, CONFIGURATION, NETWORK, RECIPE or USES, or online commands: {', '.join(COMMANDS)}, Variable := value;",
                       t.line, t.col)
     if t.u == "DASHBOARD":
         layout, j = parse_dashboard(toks, i)
@@ -167,6 +177,10 @@ def _command(source, toks, i):
         if len(rest) > 1 or (rest and (rest[0].kind != "int" or rest[0].val < 1)):
             raise STError("STEP takes a number of cycles, for example STEP 10;", t.line, t.col)
         args = [rest[0].val if rest else 1]
+    elif t.u == "CAPTURE":
+        if len(rest) > 1 or (rest and rest[0].kind != "id"):
+            raise STError("CAPTURE takes one network name, for example CAPTURE Line;", t.line, t.col)
+        args = [rest[0].text] if rest else []
     elif t.u == "CONNECT":
         if len(rest) > 1 or (rest and rest[0].kind != "id"):
             raise STError("CONNECT takes one PLC name, for example CONNECT Line1;", t.line, t.col)
@@ -229,6 +243,10 @@ class Project:
         """Recipes in the cells of this notebook -> {upper-case name: Recipe}"""
         return {c.recipe.name.upper(): c.recipe for c in self.chunks if c.recipe}
 
+    @property
+    def networks(self):
+        return [c.network for c in self.chunks if c.network]
+
     def library_blocks(self):
         return self.library.resolve(self.uses, self.declared()) if self.library and self.uses else []
 
@@ -236,7 +254,7 @@ class Project:
         """Library blocks that the notebook mentions without a USES."""
         if not self.library:
             return ""
-        used = {t.u for c in self.chunks if c.kind not in ("CONFIGURATION", "RECIPE") for t in lex(c.text) if t.kind == "id"}
+        used = {t.u for c in self.chunks if c.kind not in ("CONFIGURATION", "RECIPE", "NETWORK") for t in lex(c.text) if t.kind == "id"}
         known = self.declared() | {n.upper() for n in self.uses}
         found = [f"{n} V{self.library.newest(n)}" for n in self.library.names() if n.upper() in used - known]
         return f"\nIn your library. Add this to a cell and run it:  USES {', '.join(found)};" if found else ""
@@ -245,7 +263,7 @@ class Project:
         """-> (source, origins); origins = [(first line, label, line in cell)]."""
         parts, origins, line = [], [], 1
         for c in self.chunks + self.library_blocks():
-            if c.kind in ("CONFIGURATION", "USES", "RECIPE"):
+            if c.kind in ("CONFIGURATION", "USES", "RECIPE", "NETWORK"):
                 continue
             parts.append(c.text)
             origins.append((line, c.label, c.line))

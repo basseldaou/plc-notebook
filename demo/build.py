@@ -60,7 +60,14 @@ EXAMPLES = {
                                  "The machine packs by itself. Slow it down with **Speed**, or switch **Parts arrive** off: the gripper waits."),
     "10_shampoo_plant": ("Shampoo plant", "A mixing plant works by recipe. Choose, make and change recipes on the screen.",
                          "Choose a recipe, press **Load**, then **Start**. With **New…** or **Change** you write your own recipe."),
+    "11_profinet_filler": ("PROFINET", "Two PLCs work together through a network. Read every telegram.",
+                           "Press **Start**. Then press **Unplug cable** and watch what happens. Click a telegram: every byte is explained."),
+    "12_profinet_capper": ("Capper PLC", "The second PLC of the PROFINET example.",
+                           "This PLC gets its orders from the **PROFINET** tab. Open that one and press **Start**."),
 }
+
+# These work with the PLC of another example, which has to start first.
+NEEDS = {"02_operator": "01_conveyor", "11_profinet_filler": "12_profinet_capper"}
 
 
 def read(path):
@@ -88,7 +95,8 @@ def tab_names(text):
     """The page has tabs where Jupyter has files, and shows the dashboard at the top."""
     text = text.replace("**Run all cells** (*Run > Run All Cells*), then operate the machine in the dashboard at the end. It is",
                         "Operate the machine in the dashboard. It is")
-    text = text.replace("Run `01_conveyor.ipynb` first and leave it open. ", "`01_conveyor.ipynb` is already running. ")
+    text = re.sub(r"Run (`\d\d_\w+\.ipynb`) first and leave it open\. ", r"\1 is already running. ", text)
+    text = text.replace("**Run all cells** here, then press", "Press").replace("**Run all cells** (*Run > Run All Cells*) and leave this notebook open. Then open", "Its partner is the tab")
     text = text.replace(" Run the cells from top to bottom, then open", " Afterwards open").replace(" Run the cells from top to bottom.", "")
     return re.sub(r"`(\d\d_\w+)\.ipynb`", lambda m: f"**{EXAMPLES[m[1]][0]}**", text)
 
@@ -120,7 +128,7 @@ def notebooks():
     for name, (title, tip, hint) in EXAMPLES.items():
         cells = json.loads(read(ROOT / "notebooks" / f"{name}.ipynb"))["cells"]
         out.append(book(name, title, tip, hint, [dict(type=c["cell_type"], source=tab_names("".join(c["source"]))) for c in cells],
-                        **({"needs": "01_conveyor"} if name == "02_operator" else {})))
+                        **({"needs": NEEDS[name]} if name in NEEDS else {})))
     return out
 
 

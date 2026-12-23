@@ -6,6 +6,11 @@ function el(tag, props = {}, ...children) {
 }
 
 function render({ model, el: root }) {
+  const keys = new AbortController();
+  // JupyterLab must not act on plain keys pressed in here: "d d" would delete the cell. Ctrl+S and Alt+T still work.
+  addEventListener("keydown", ev => {
+    if (root.contains(ev.target)) ev.target.toggleAttribute("data-lm-suppress-shortcuts", !(ev.ctrlKey || ev.metaKey || ev.altKey));
+  }, { capture: true, signal: keys.signal });
   const view = Math.random().toString(36).slice(2);     // tells several views of one panel apart
   const pending = new Map();                            // name -> number of the write still on its way
   let count = 0, layout = "", cells = [];
@@ -57,7 +62,7 @@ function render({ model, el: root }) {
   model.on("change:rows", update);
   model.on("msg:custom", onMessage);
   update();
-  return () => { model.off("change:rows", update); model.off("msg:custom", onMessage); };
+  return () => { keys.abort(); model.off("change:rows", update); model.off("msg:custom", onMessage); };
 }
 
 export default { render };

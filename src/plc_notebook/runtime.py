@@ -20,6 +20,7 @@ from . import __version__
 from .engine import STError, VirtualPLC
 from .engine.library import PRIM_ALL, PRIM_INT, _conv, fmt_time
 from .engine.parser import VAR_SECTIONS, Parser, lex
+from .network import Network, NetworkError, digest as network_digest
 from .project import locate
 from .recorder import Recorder
 
@@ -433,6 +434,7 @@ class Runtime:
     def __init__(self):
         self.lock = threading.RLock()
         self.plcs = {}                               # upper-case name -> PlcInstance
+        self.networks = {}                           # upper-case name -> Network
         self.clients = {}                            # connection id -> owner id
         self.last_used = time.monotonic()
 
@@ -452,6 +454,10 @@ class Runtime:
             return [p.info() for p in plcs]
         if op == "download":
             return self._download(req, owner)
+        if op == "networks":
+            return self._configure(req["networks"], owner)
+        if op in ("network", "telegrams", "telegram", "plug", "pcap"):
+            return self._network(op, req)
         plc = self.find(req["name"])
         if op == "snapshot":
             return plc.snapshot()
@@ -472,6 +478,50 @@ class Runtime:
             plc.control(req["action"], req.get("count", 1))
             return plc.info()
         raise RuntimeFault(f"Unknown request {op}")
+
+    def _network(self, op, req):
+        net = self.networks.get(req["name"].upper())
+        if net is None:
+            have = ", ".join(n.name for n in self.networks.values()) or "none"
+            raise RuntimeFault(f"No network named '{req['name']}' (available: {have})")
+        try:
+            if op == "telegrams":
+                return net.telegrams(req["since"], req["what"], req["limit"])
+            if op == "telegram":
+                return net.telegram(req["number"])
+            if op == "pcap":
+                return net.pcap()
+            if op == "plug":
+                net.plug(req["device"], req["on"])
+            return net.state()
+        except NetworkError as e:
+            raise RuntimeFault("\n".join(e.args[0])) from None
+
+    def _configure(self, specs, owner):
+        """All networks of a notebook: starts new ones, keeps the same ones, ends the others. Nothing changes if one is wrong."""
+        with self.lock:
+            now, ready = {n.name.upper(): n for n in self.networks.values()}, []
+            for spec in specs:
+                old, key = now.get(spec["name"].upper()), network_digest(spec)
+                if old and old.owner != owner and old.owner in self.clients.values():
+                    raise RuntimeFault(f"Network '{old.name}' belongs to another open notebook ({old.owner}). Give this one a different name")
+                if old and old.digest == key:
+                    ready.append(old)
+                    continue
+                try:
+                    ready.append(Network(spec, self.plcs, owner, key))
+                except NetworkError as e:
+                    raise RuntimeFault(f"NETWORK {spec['name']} does not fit the PLCs:\n    " + "\n    ".join(e.args[0])) from None
+            names = {n.name.upper() for n in ready}
+            for key, old in now.items():
+                if (key in names or old.owner == owner) and old not in ready:
+                    self.networks.pop(key).close()
+            for net in ready:
+                net.owner = owner
+                if net.name.upper() not in self.networks:
+                    self.networks[net.name.upper()] = net
+                    net.start()
+            return [n.state() for n in ready]
 
     def _download(self, req, owner):
         name, key = req["name"], req["name"].upper()

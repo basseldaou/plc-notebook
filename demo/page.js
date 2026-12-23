@@ -72,8 +72,8 @@ const WORDS = new Set(("PROGRAM END_PROGRAM FUNCTION_BLOCK END_FUNCTION_BLOCK FU
   "END_PROPERTY GET END_GET SET END_SET IMPLEMENTS TYPE END_TYPE VAR VAR_INPUT VAR_OUTPUT VAR_IN_OUT VAR_GLOBAL CONSTANT END_VAR AT ARRAY OF IF THEN ELSIF ELSE " +
   "VAR_TEMP VAR_STAT RETAIN PERSISTENT CONTINUE PUBLIC PRIVATE PROTECTED INTERNAL USES END_IF CASE END_CASE FOR TO BY DO END_FOR WHILE END_WHILE REPEAT UNTIL END_REPEAT EXIT RETURN AND OR XOR NOT MOD TRUE FALSE CONFIGURATION " +
   "END_CONFIGURATION RESOURCE END_RESOURCE ON TASK WITH CONNECT RUN STOP STEP RESET SHOW TRACE DASHBOARD END_DASHBOARD GROUP END_GROUP BUTTON SWITCH LAMP " +
-  "VALUE INPUT SLIDER AXES STATES TREND MOTOR CONVEYOR PICKPLACE MIXER RECIPES RECIPE END_RECIPE LOAD").split(" "));
-const ELEMENTS = new Set("BUTTON SWITCH LAMP VALUE INPUT SLIDER AXES STATES TREND MOTOR CONVEYOR PICKPLACE MIXER RECIPES RECIPE LOAD GROUP RUN STOP STEP RESET SHOW CONNECT".split(" "));   // often names, too
+  "VALUE INPUT SLIDER AXES STATES TREND MOTOR CONVEYOR PICKPLACE MIXER RECIPES RECIPE END_RECIPE LOAD NETWORK END_NETWORK CONTROLLER DEVICE END_DEVICE PROFINET CAPTURE").split(" "));
+const ELEMENTS = new Set("BUTTON SWITCH LAMP VALUE INPUT SLIDER AXES STATES TREND MOTOR CONVEYOR PICKPLACE MIXER RECIPES RECIPE LOAD NETWORK CONTROLLER DEVICE PROFINET CAPTURE GROUP RUN STOP STEP RESET SHOW CONNECT".split(" "));   // often names, too
 const highlight = code => code.replace(/(\/\/[^\n]*|\(\*[\s\S]*?(?:\*\)|$))|('(?:\$.|[^'$\n])*'?)|(\bL?T(?:IME)?#[\w.]+|\b\d[\d._]*(?:E[+-]?\d+)?\b)|([A-Za-z_]\w*)|[&<>]/gi,
   (all, com, str, num, word) => com ? `<span class="com">${esc(com)}</span>` : str ? `<span class="str">${esc(str)}</span>`
     : num ? `<span class="num">${num}</span>` : word ? (WORDS.has(word.toUpperCase()) && !(ELEMENTS.has(word.toUpperCase()) && word !== word.toUpperCase()) ? `<span class="kw">${word}</span>` : word) : esc(all));
@@ -338,7 +338,8 @@ $("add").onclick = () => addCell(active?.book === open ? active.node : null);
 // -- templates ------------------------------------------------------------------------------
 const MEANING = { "Program": "The main code. The PLC runs it in every cycle.", "Function block": "A reusable part that remembers its values, like a timer.",
   "Function": "Calculates one result. Remembers nothing.", "Interface": "Says what a function block must offer.",
-  "Interface property": "A value that a block offers, with GET and SET.", "Interface method": "An action that a block offers." };
+  "Interface property": "A value that a block offers, with GET and SET.", "Interface method": "An action that a block offers.",
+  "Network": "Connects two PLCs: which signals go where." };
 
 function insertTemplate(t) {
   const used = new Set([...open.node.querySelectorAll("textarea")].flatMap(a => a.value.toUpperCase().match(/[A-Z_]\w*/g) ?? []));

@@ -46,6 +46,11 @@ function niceStep(raw) {
 }
 
 function render({ model, el: root }) {
+  const plain = new AbortController();
+  // JupyterLab must not act on plain keys pressed in here: "d d" would delete the cell. Ctrl+S and Alt+T still work.
+  addEventListener("keydown", ev => {
+    if (root.contains(ev.target)) ev.target.toggleAttribute("data-lm-suppress-shortcuts", !(ev.ctrlKey || ev.metaKey || ev.altKey));
+  }, { capture: true, signal: plain.signal });
   const signals = new Map();               // name -> {name, label, kind, role, labels, t: [], v: []}
   let info = { time_ms: 0, state: "STOP", cycle_ms: 10 }, epoch = null;
   let follow = true, span = null, end = 0; // span null: everything recorded
@@ -367,7 +372,7 @@ function render({ model, el: root }) {
   const theme = new MutationObserver(queue);
   theme.observe(document.body, { attributes: true, attributeFilter: ["data-jp-theme-light"] });
   model.send({ type: "ready" });
-  return () => { clearTimeout(errTimer); model.off("msg:custom", onMessage); resize.disconnect(); theme.disconnect(); };
+  return () => { plain.abort(); clearTimeout(errTimer); model.off("msg:custom", onMessage); resize.disconnect(); theme.disconnect(); };
 }
 
 export default { render };

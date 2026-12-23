@@ -80,6 +80,12 @@
           "code": "INTERFACE ${name}\n    METHOD Execute : BOOL\n    VAR_INPUT\n    END_VAR\n    END_METHOD\nEND_INTERFACE",
           "interfaceCode": "    METHOD ${name} : BOOL\n    VAR_INPUT\n    END_VAR\n    END_METHOD",
           "blockCode": "METHOD ${name} : BOOL\nVAR_INPUT\nEND_VAR\n\n${name} := TRUE;            // the value to return\n\nEND_METHOD"
+        },
+        {
+          "id": "network",
+          "label": "&Network",
+          "name": "Line",
+          "code": "// Run this in the notebook of the controller. PLC_1 and PLC_2 are the names behind CONFIGURATION\nNETWORK ${name} : PROFINET\n  CONTROLLER PLC_1;\n\n  DEVICE PLC_2 (UPDATE := T#16ms, WATCHDOG := 3)\n    PLC_1.Command => PLC_2.Command;\n    PLC_2.Done    => PLC_1.Done;\n    // ONLINE     => PLC_1.Partner;       // TRUE while connected\n  END_DEVICE\nEND_NETWORK"
         }
       ],
       "items": {

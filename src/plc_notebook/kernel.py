@@ -25,7 +25,7 @@ _WORDS = sorted(RESERVED | set(BUILTINS) | {s["text"] for s in STD_FBS.values()}
                 {"CONFIGURATION", "END_CONFIGURATION", "RESOURCE", "END_RESOURCE", "ON", "TASK", "WITH", "INTERVAL",
                  "PRIORITY", "GET", "SET", "TRUE", "FALSE", "BOOL", "INT", "DINT", "REAL", "LREAL", "TIME", "STRING", "WORD",
                  "BYTE", "UINT", "UDINT", "END_DASHBOARD", "GROUP", "END_GROUP", "COLOR", "ENABLE", "UNIT", "DECIMALS",
-                 "SECONDS", "USES", "RECIPE", "END_RECIPE"} | set(KINDS))
+                 "SECONDS", "USES", "RECIPE", "END_RECIPE", "NETWORK", "END_NETWORK", "PROFINET", "CONTROLLER", "DEVICE", "END_DEVICE", "UPDATE", "WATCHDOG", "ONLINE"} | set(KINDS))
 
 
 def _default_name(session):
@@ -48,6 +48,7 @@ class PlcKernel(IPythonKernel):
         session = os.environ.get("JPY_SESSION_NAME", "")
         self.library = UserLibrary(FOLDER)           # Jupyter starts a kernel in the folder of the notebook
         self.recipes = RecipeBook(RECIPE_FOLDER)
+        self.sent = []                               # networks that the runtime has from this notebook
         self.project = Project(_default_name(session), self.library)
         self.client = Client(session or f"notebook {uuid.uuid4().hex[:8]}")
         self.current = None                          # PLC that RUN, SHOW, ... act on
@@ -84,7 +85,7 @@ class PlcKernel(IPythonKernel):
             for cmd_group in _group_writes(commands):
                 self._command(cmd_group, cell_id)
             names = {c.name for c in commands}
-            if names & {"RUN", "STOP", "STEP", "RESET"} and not names & {"SHOW", "CONNECT", "TRACE", "DASHBOARD"}:
+            if names & {"RUN", "STOP", "STEP", "RESET"} and not names & {"SHOW", "CONNECT", "TRACE", "DASHBOARD", "CAPTURE"}:
                 info = self.client.call("read", name=self.current, paths=[])
                 self._print(f"{info['name']}: {info['state']}, {info['cycles']} cycles")
         except (CellError, RuntimeFault) as e:
@@ -106,16 +107,17 @@ class PlcKernel(IPythonKernel):
         owned = cell_id is not None and any(c.cell_id == cell_id for c in self.project.chunks)
         if not chunks and not owned:
             return
-        before = [c.text for c in self.project.chunks if not c.recipe]
+        program = lambda: [c.text for c in self.project.chunks if not c.recipe and not c.network]      # noqa: E731
+        before = program()
         moved = self.project.update(chunks, cell_id, label)
         if moved:
             self._print(f"Replaces the declaration from another cell: {', '.join(moved)}")
-        if [c.text for c in self.project.chunks if not c.recipe] == before and not any(not c.recipe for c in chunks):
-            return self._tell_recipes(chunks)        # the program is the same as before
+        if program() == before and all(c.recipe or c.network for c in chunks):
+            return self._tell_others(chunks)         # the program is the same as before
         source, origins, cfg = self.project.build()
         if not self.project.has_program():
             self._print("OK. Waiting for a PROGRAM before a PLC can be started.")
-            return self._tell_recipes(chunks)
+            return self._tell_others(chunks)
         info = self.client.call("download", name=cfg.name, source=source, origins=origins, cycle_ms=cfg.cycle_ms,
                                 program=cfg.program)
         self.current = info["name"]
@@ -126,7 +128,42 @@ class PlcKernel(IPythonKernel):
                 self._print(f"This notebook uses {name} V{version}. V{newest} is in your library")
         self._print(f"OK. PLC {info['name']} {what}: {info['state']}, program {info['program']}, "
                     f"cycle {info['cycle_ms']} ms")
+        self._tell_others(chunks)
+
+    def _tell_others(self, chunks):
         self._tell_recipes(chunks)
+        self._networks(chunks)
+
+    # -- networks ------------------------------------------------------------------------
+    def _networks(self, chunks):
+        """Give the networks of this notebook to the runtime, if they have changed."""
+        specs = self.project.networks
+        if specs == self.sent and not any(c.network for c in chunks):
+            return
+        try:
+            states = self.client.call("networks", networks=specs)
+        except RuntimeFault:
+            for c in [c for c in self.project.chunks if c.network and c in chunks]:
+                self.project.chunks.remove(c)        # the runtime keeps the networks from before
+            raise
+        self.sent = specs
+        own = {c.network["name"] for c in chunks if c.network}
+        for net in (s for s in states if s["name"] in own):
+            away = [s["name"] for s in [net["controller"], *net["devices"]] if not s["plc"]]
+            self._print(f"OK. Network {net['name']} ({net['protocol']}): controller {net['controller']['name']}, "
+                        f"device{'s' if len(net['devices']) > 1 else ''} {', '.join(d['name'] for d in net['devices'])}"
+                        + (f". Waiting for PLC {', '.join(away)}: run its notebook as well" if away else ""))
+
+    def _capture(self, name, cell_id):
+        from .capture import Capture
+        if name is None:
+            if not self.project.networks:
+                raise RuntimeFault("Which network? For example CAPTURE Line;")
+            name = self.project.networks[0]["name"]
+        viewer = Capture(self.client, name)
+        display(viewer)
+        viewer.start()
+        self._keep(viewer, cell_id)
 
     # -- recipes -----------------------------------------------------------------------
     def _ask_plc(self, op, **args):
@@ -176,6 +213,8 @@ class PlcKernel(IPythonKernel):
             self._load(*cmd.args)
         elif cmd.name == "CONNECT":
             self._connect(cmd.args[0] if cmd.args else None, cell_id)
+        elif cmd.name == "CAPTURE":
+            self._capture(cmd.args[0] if cmd.args else None, cell_id)
         elif cmd.name == "TRACE":
             self._trace(cmd.args, cell_id)
         elif cmd.name == "DASHBOARD":

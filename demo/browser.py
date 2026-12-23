@@ -198,13 +198,18 @@ from plc_notebook import runtime  # noqa: E402
 
 
 class _CyclicTask:
-    """Takes the place of the thread of a PLC."""
+    """Takes the place of the thread of a PLC or a network."""
 
     def __init__(self, target, **_):
         self.plc = target.__self__
 
     def start(self):
-        self.task = asyncio.get_running_loop().create_task(self.run())
+        run = self.network() if hasattr(self.plc, "poll") else self.run()
+        self.task = asyncio.get_running_loop().create_task(run)
+
+    async def network(self):
+        while not self.plc.closed:
+            await asyncio.sleep(max(0.004, min(self.plc.poll(), 50) / 1000))
 
     async def run(self):
         plc, due = self.plc, None
@@ -226,7 +231,9 @@ class _CyclicTask:
             await asyncio.sleep(0.004 if plc.running else 0.03)
 
 
-runtime.threading = types.SimpleNamespace(RLock=contextlib.nullcontext, Event=lambda: types.SimpleNamespace(
+from plc_notebook import network  # noqa: E402
+
+runtime.threading = network.threading = types.SimpleNamespace(RLock=contextlib.nullcontext, Event=lambda: types.SimpleNamespace(
     set=lambda: None), Thread=_CyclicTask)
 plcs = runtime.Runtime()
 
@@ -272,6 +279,8 @@ def restart(notebook):
     """Forget the notebook and the PLCs it loaded."""
     if notebook in kernels:
         kernels.pop(notebook).do_shutdown(True)
+    for name in [n for n, p in plcs.networks.items() if p.owner == notebook]:
+        plcs.networks.pop(name).close()
     for name in [n for n, p in plcs.plcs.items() if p.owner == notebook]:
         plcs.plcs.pop(name).thread.task.cancel()
 

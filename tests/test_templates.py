@@ -11,7 +11,7 @@ from plc_notebook.engine import VirtualPLC
 from plc_notebook.engine.library import PRIM_ALL
 from plc_notebook.engine.parser import RESERVED
 from plc_notebook.layout import KINDS
-from plc_notebook.project import COMMANDS
+from plc_notebook.project import COMMANDS, split_cell
 
 SOURCE = Path(plc_notebook.__file__).parent / "labextension"
 SCHEMA = json.loads((SOURCE / "schemas/plc-notebook/templates.json").read_text(encoding="utf-8"))
@@ -28,6 +28,9 @@ class Templates(unittest.TestCase):
         for t in TEMPLATES.values():
             with self.subTest(t["id"]):
                 code = fill(t["code"], t.get("unitName", t["name"]))
+                if t["id"] == "network":
+                    self.assertEqual(split_cell(code)[0][0].network["name"], "Line")
+                    continue
                 plc = VirtualPLC(code + ("" if t["id"] == "program" else MAIN), verbose=False)
                 plc.scan()
                 self.assertEqual(plc.state, "RUN", plc.fault)

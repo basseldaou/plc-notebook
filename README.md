@@ -34,7 +34,7 @@ To remove it: `python -m plc_notebook uninstall`, then `python -m pip uninstall 
 ## What a cell can contain
 
 **Declarations:** `PROGRAM`, `FUNCTION_BLOCK`, `FUNCTION`, `INTERFACE`, `TYPE` (enumerations), `VAR_GLOBAL`, `CONFIGURATION`,
-`RECIPE` for [recipes](#recipes), and `USES` for blocks from [your library](#library).
+`RECIPE` for [recipes](#recipes), `NETWORK` for [a network between PLCs](#network), and `USES` for blocks from [your library](#library).
 All cells of a notebook together form one PLC project. Running a changed cell rebuilds and reloads the PLC with
 initial values, except for `VAR RETAIN` in programs and `VAR_GLOBAL RETAIN`. Running an unchanged cell leaves the PLC alone.
 
@@ -49,6 +49,7 @@ initial values, except for `VAR RETAIN` in programs and `VAR_GLOBAL RETAIN`. Run
 | `StartBtn := TRUE;` | Write a value. Neighbouring writes take effect in the same cycle |
 | `LOAD Shampoo_500ml;` | Write all values of a [recipe](#recipes) in the same cycle, or none. With a version: `LOAD Shampoo_500ml V2;` |
 | `TRACE Motor, delay.ET;` | Open the signal viewer. Without names: the inputs and outputs |
+| `CAPTURE Line;` | Open the telegram viewer of a [network](#network). Without a name: this notebook's first network |
 | `SHOW Motor, delay.ET;` | Print current values. Without names: all variables |
 
 ## Live panel
@@ -118,6 +119,7 @@ underlined letter:
 | Alt+T, I | Interface |
 | Alt+T, R | Interface property |
 | Alt+T, M | Interface method |
+| Alt+T, N | Network |
 
 - A template goes into the current cell if it is empty, otherwise into a new cell below.
 - A property or method goes into the interface or function block that contains the cursor. In a function block it comes
@@ -318,6 +320,54 @@ Between two points the slave starts and ends at rest. With `Linear := TRUE` it m
 - `Acceleration` or `Deceleration` 0 uses `MaxAcceleration`. `Jerk` 0 means no jerk limit.
 - If the PLC stops, the axes freeze. A real drive would brake.
 - This library is not certified by PLCopen.
+
+## Network
+
+Two or more virtual PLCs can exchange signals through a simulated **PROFINET** network. Each PLC has its own notebook.
+Only the notebook of the controller describes the network:
+
+```
+NETWORK Line : PROFINET
+  CONTROLLER Filler;
+  DEVICE Capper (UPDATE := T#16ms, WATCHDOG := 3)
+    Filler.BottleThere => Capper.BottleThere;
+    Capper.Done        => Filler.CapDone;
+    ONLINE             => Filler.CapperOnline;
+  END_DEVICE
+END_NETWORK
+```
+
+- **Names:** `Filler` and `Capper` are the names behind `CONFIGURATION`. A network has one controller and up to 8 devices.
+- **Signals:** `BOOL`, numbers, `TIME` and enumerations. Both sides need the same type. For arrays, name one element: `buf[2]`.
+- **UPDATE:** time between two telegrams, a power of two from `T#1ms` to `T#512ms`. Default: `T#16ms`.
+- **WATCHDOG:** number of missing telegrams after which the connection counts as lost. Default: 3.
+- **ONLINE:** TRUE while the partner is connected and its PLC is in RUN.
+- **If something fails:** with a lost connection, or if the partner is not in RUN, all received values become 0. The controller
+  looks for a lost device every second and connects again by itself.
+- **Order:** it does not matter which notebook starts first. The network waits for the missing PLC.
+- **With `STEP`:** the network does not wait for single steps. In STOP it reports the PLC as stopped.
+
+### Telegram viewer
+
+`CAPTURE Line;` shows what is sent, similar to Wireshark:
+
+- **Stations:** the state of every PLC and connection. **Unplug cable** simulates a broken cable.
+- **List:** *Start and changes* leaves out the cyclic telegrams that repeat the same values. *All telegrams* shows them too.
+- **Explanation:** click a telegram to see what it is for. Click a field or a byte to see what it means.
+- **Save for Wireshark:** saves the stored telegrams as a `.pcap` file: the last 5,000 with news and the last 20,000 repetitions.
+
+### What is real and what is simulated
+
+The telegrams have the real format, byte for byte: DCP, ARP, the connection by DCE/RPC, cyclic data (RT class 1) and the
+alarm when the watchdog expires. They exist only in the memory of the runtime; nothing reaches a network card, and a real
+PROFINET device cannot be connected. Simplified compared with a real network:
+
+- The controller sends no parameter records, and there are no diagnosis alarms.
+- Cyclic data starts only when the device is ready. Real stations already send it while they connect.
+- Travel times are assumed values. Clock synchronization (IRT) and neighbour detection (LLDP) are missing.
+- The stations use vendor ID `0xFFFF`, which belongs to no manufacturer.
+
+Example: `11_profinet_filler.ipynb` with `12_profinet_capper.ipynb`.
 
 ## Signal viewer
 

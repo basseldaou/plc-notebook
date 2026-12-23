@@ -49,6 +49,11 @@ function border(a, b) {
 let nextId = 0;
 
 function render({ model, el: root }) {
+  const keys = new AbortController();
+  // JupyterLab must not act on plain keys pressed in here: "d d" would delete the cell. Ctrl+S and Alt+T still work.
+  addEventListener("keydown", ev => {
+    if (root.contains(ev.target)) ev.target.toggleAttribute("data-lm-suppress-shortcuts", !(ev.ctrlKey || ev.metaKey || ev.altKey));
+  }, { capture: true, signal: keys.signal });
   const data = model.get("layout_data"), view = Math.random().toString(36).slice(2), uid = "plcd" + nextId++;
   const updates = [], frames = [];                      // functions run for new values / for every picture
   let values = null, info = null, samples = [], played = 0, last = 0, raf = 0, writes = 0;
@@ -57,7 +62,6 @@ function render({ model, el: root }) {
   const observers = [], listeners = new Map();          // element -> function for its own messages
   const jumps = new Set(data.elements.flatMap(e => ["position", "feed", "count"].flatMap(o => e.options[o] ?? [])));      // back to the start: no way in between
   let keep = 1000;                                      // ms of history that the elements need
-  root.dataset.lmSuppressShortcuts = "true";            // keys belong to the dashboard, not to JupyterLab
 
   const act = (element, value) => {
     pending.set(element, ++writes);
@@ -968,6 +972,7 @@ function render({ model, el: root }) {
   model.on("msg:custom", onMessage);
   theme();
   return () => {
+    keys.abort();
     releaseAll();
     listen.forEach(([o, n, f]) => o.removeEventListener(n, f, true));
     observers.forEach(o => o.disconnect());

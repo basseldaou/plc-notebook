@@ -39,7 +39,12 @@ async def main():
             await asyncio.sleep(0.4)
             report["motor"]["running"] = browser.Client("t").call("read", name="MotorDemo", paths=["Motor"])["variables"]
         events.clear()
-        if book["name"] != "01_conveyor":            # the next notebook connects to its PLC
+        if book["name"] == "12_profinet_capper":     # the network of the notebook before now finds its device
+            await asyncio.sleep(1.5)
+            net = browser.Client("t").call("network", name="Line")
+            report[book["name"]]["online"] = net["devices"][0]["online"]
+            browser.restart("11_profinet_filler")
+        if book["name"] not in ("01_conveyor", "11_profinet_filler"):      # the next notebook needs these
             browser.restart(book["name"])
     report["left"] = [p["name"] for p in browser.Client("t").call("list")]
     print(json.dumps(report))
@@ -70,6 +75,7 @@ class DemoPage(unittest.TestCase):
                 self.assertTrue(r["messages"] or r["html"])
                 self.assertTrue(r["boards"], "no dashboard")
         self.assertEqual(report["motor"]["running"][0]["value"], "TRUE")
+        self.assertTrue(report["12_profinet_capper"]["online"])
         self.assertIn("T#3s", report["01_conveyor"]["html"])
 
 

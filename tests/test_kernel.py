@@ -199,7 +199,14 @@ class KernelTest(unittest.TestCase):
         self.assertIn("LIMIT", nb.kc.complete("LIM", 3, reply=True, timeout=10)["content"]["matches"])
 
     def test_example_notebooks_run(self):
-        for path in sorted((helpers.ROOT / "notebooks").glob("[0-9]*_*.ipynb")):
+        self.run_examples(slice(None, 6))
+
+    def test_other_example_notebooks_run(self):
+        self.run_examples(slice(6, None))
+
+    def run_examples(self, part):
+        """In two parts, which can run side by side. 02 needs the PLC of 01."""
+        for path in sorted((helpers.ROOT / "notebooks").glob("[0-9]*_*.ipynb"))[part]:
             with self.subTest(path.name):
                 nb = nbformat.read(path, as_version=4)
                 nbformat.validate(nb)
@@ -211,6 +218,8 @@ class KernelTest(unittest.TestCase):
                 if path.name.startswith("01"):
                     self.assertRegex(shown, r"delay\.Q +\= TRUE")
                     self.assertRegex(shown, r"counter\.CV = 1\n +Full +\= FALSE")
+                if path.name.startswith("11"):
+                    self.assertIn("Capture", shown)
                 if path.name.startswith("10"):
                     self.assertRegex(shown, r"Batches = 1\n +Total +\= 850\n +Level +\= 0\n +Step +\= READY.*\n +Message = 'Recipe is valid'")
 
