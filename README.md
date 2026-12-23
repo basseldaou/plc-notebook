@@ -119,7 +119,8 @@ underlined letter:
 | Alt+T, I | Interface |
 | Alt+T, R | Interface property |
 | Alt+T, M | Interface method |
-| Alt+T, N | Network |
+| Alt+T, N | PROFINET network |
+| Alt+T, E | EtherCAT network |
 
 - A template goes into the current cell if it is empty, otherwise into a new cell below.
 - A property or method goes into the interface or function block that contains the cursor. In a function block it comes
@@ -323,8 +324,12 @@ Between two points the slave starts and ends at rest. With `Linear := TRUE` it m
 
 ## Network
 
-Two or more virtual PLCs can exchange signals through a simulated **PROFINET** network. Each PLC has its own notebook.
-Only the notebook of the controller describes the network:
+Two or more virtual PLCs can exchange signals through a simulated network: **PROFINET** or **EtherCAT**.
+Each PLC has its own notebook. Only the notebook of the controller describes the network.
+
+### PROFINET
+
+Example: `11_profinet_filler.ipynb` with `12_profinet_capper.ipynb`.
 
 ```
 NETWORK Line : PROFINET
@@ -337,13 +342,36 @@ NETWORK Line : PROFINET
 END_NETWORK
 ```
 
-- **Names:** `Filler` and `Capper` are the names behind `CONFIGURATION`. A network has one controller and up to 8 devices.
-- **Signals:** `BOOL`, numbers, `TIME` and enumerations. Both sides need the same type. For arrays, name one element: `buf[2]`.
 - **UPDATE:** time between two telegrams, a power of two from `T#1ms` to `T#512ms`. Default: `T#16ms`.
 - **WATCHDOG:** number of missing telegrams after which the connection counts as lost. Default: 3.
+
+### EtherCAT
+
+Example: `13_ethercat_winder.ipynb` with `14_ethercat_unwinder.ipynb` and `15_ethercat_rewinder.ipynb`.
+
+```
+NETWORK Web : ETHERCAT
+  MASTER Winder (CYCLE := T#10ms);
+  SLAVE Unwinder (WATCHDOG := T#100ms)
+    Winder.SetSpeed   => Unwinder.SetSpeed;
+    Unwinder.ActSpeed => Winder.UnwindSpeed;
+    ONLINE            => Winder.UnwindOnline;
+  END_SLAVE
+END_NETWORK
+```
+
+- **Order:** the slaves stand in a line, as written. If a cable breaks or a slave is switched off, all slaves behind it are lost, too.
+- **CYCLE:** the master sends one telegram for all slaves in this time, `T#1ms` to `T#100ms`. Default: `T#10ms`.
+- **WATCHDOG:** a slave that gets no outputs for this long sets them to 0. Default: `T#100ms`. It must be longer than two cycles.
+- **Loss:** the master notices a missing slave in the same cycle, by the working counter.
+
+### Rules for both
+
+- **Names:** the names in front of the dots are those behind `CONFIGURATION`. A network has one controller or master and up to 8 devices or slaves.
+- **Signals:** `BOOL`, numbers, `TIME` and enumerations. Both sides need the same type. For arrays, name one element: `buf[2]`.
 - **ONLINE:** TRUE while the partner is connected and its PLC is in RUN.
-- **If something fails:** with a lost connection, or if the partner is not in RUN, all received values become 0. The controller
-  looks for a lost device every second and connects again by itself.
+- **If something fails:** with a lost connection, or if the partner is not in RUN, all received values become 0. A lost
+  device is connected again by itself as soon as it can be reached.
 - **Order:** it does not matter which notebook starts first. The network waits for the missing PLC.
 - **With `STEP`:** the network does not wait for single steps. In STOP it reports the PLC as stopped.
 
@@ -358,16 +386,15 @@ END_NETWORK
 
 ### What is real and what is simulated
 
-The telegrams have the real format, byte for byte: DCP, ARP, the connection by DCE/RPC, cyclic data (RT class 1) and the
-alarm when the watchdog expires. They exist only in the memory of the runtime; nothing reaches a network card, and a real
-PROFINET device cannot be connected. Simplified compared with a real network:
+The telegrams have the real format, byte for byte. They exist only in the memory of the runtime; nothing reaches a network
+card, and real devices cannot be connected. Travel times are assumed values.
 
-- The controller sends no parameter records, and there are no diagnosis alarms.
-- Cyclic data starts only when the device is ready. Real stations already send it while they connect.
-- Travel times are assumed values. Clock synchronization (IRT) and neighbour detection (LLDP) are missing.
-- The stations use vendor ID `0xFFFF`, which belongs to no manufacturer.
-
-Example: `11_profinet_filler.ipynb` with `12_profinet_capper.ipynb`.
+| | PROFINET | EtherCAT |
+|---|---|---|
+| Included | DCP, ARP, the connection by DCE/RPC, cyclic data (RT class 1), the alarm when the watchdog expires | Addressing, states INIT to OP, sync managers, FMMUs, watchdog, cyclic data by LRW, working counter |
+| Missing | Parameter records, diagnosis alarms, clock synchronization (IRT), neighbour detection (LLDP) | Mailbox (CoE), distributed clocks, ring wiring |
+| Simplified | Cyclic data starts only when the device is ready. Real stations already send it while they connect | A status byte in front of the signals says whether the PLC of the sender is in RUN. EtherCAT itself has nothing for this |
+| Vendor ID | `0xFFFF`, belongs to no manufacturer | `0xFFFFFFFF`, belongs to no manufacturer |
 
 ## Signal viewer
 

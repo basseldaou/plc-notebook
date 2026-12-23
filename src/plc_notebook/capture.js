@@ -7,8 +7,8 @@ const el = (tag, props = {}, ...kids) => {
   return e;
 };
 const setText = (e, t) => { if (e.textContent !== t) e.textContent = t; };
-const KIND = { "PN-DCP": "dcp", "ARP": "arp", "PNIO-CM": "cm", "PNIO": "io", "PNIO-AL": "alarm" };
-const STATE = { wait: "Waiting", search: "Searching", connect: "Connecting", data: "Data exchange", error: "Configuration error" };
+const KIND = { "PN-DCP": "dcp", "ARP": "arp", "PNIO-CM": "cm", "PNIO": "io", "PNIO-AL": "alarm" };       // colours; EtherCAT has only one protocol, so there the kind of telegram counts
+const STATE = { wait: "Waiting", search: "Searching", connect: "Starting", data: "Data exchange", error: "Configuration error" };
 const WHAT = [["news", "Start and changes"], ["setup", "Only start and alarms"], ["all", "All telegrams"]];
 
 function render({ model, el: root }) {
@@ -23,10 +23,10 @@ function render({ model, el: root }) {
   const title = el("h3"), counter = el("span", { className: "dim" }), error = el("div", { className: "plcn-error", role: "alert" });
   const map = el("div", { className: "plcn-map" });
   const signals = el("tbody"), sigBox = el("details", { className: "plcn-signals" }, el("summary", { textContent: "Signals" }),
-    el("div", { className: "plcn-scroll" }, el("table", {}, head("From", "To", "Type", "Received value", "Byte"), signals)));
+    el("div", { className: "plcn-scroll" }, el("table", {}, head("From", "To", "Type", "Received value", "Place"), signals)));
   const what = el("select", { title: "Which telegrams the list shows" }, ...WHAT.map(([value, textContent]) => el("option", { value, textContent })));
   what.setAttribute("aria-label", "Show");
-  const find = el("input", { type: "search", placeholder: "Find, such as DCP or Capper", spellcheck: false, title: "Shows only telegrams that contain this text" });
+  const find = el("input", { type: "search", placeholder: "Find", spellcheck: false, title: "Shows only telegrams that contain this text" });
   find.setAttribute("aria-label", "Find");
   const pause = el("button", { type: "button", textContent: "Pause", title: "Stops the list. The network goes on" });
   const save = el("button", { type: "button", textContent: "Save for Wireshark", title: "Saves all stored telegrams as a .pcap file, which the program Wireshark can open" });
@@ -49,21 +49,23 @@ function render({ model, el: root }) {
     if (map.dataset.key !== key) {
       map.dataset.key = key;
       cards.clear();
-      const station = (s, role) => {
+      map.classList.toggle("chain", state.chain);         // EtherCAT: one behind the other
+      find.placeholder = `Find, such as ${state.find} or ${state.devices[0].name}`;
+      const station = s => {
         const parts = { plc: el("span", { className: "plcn-plc" }), text: el("div", { className: "plcn-text" }) };
-        parts.node = el("div", { className: "plcn-card" }, el("div", { className: "plcn-role", textContent: role }), el("b", { textContent: s.name }), parts.plc,
-          el("div", { className: "dim", textContent: `${s.station}  ${s.ip}` }), parts.text);
+        parts.node = el("div", { className: "plcn-card" }, el("div", { className: "plcn-role", textContent: s.role }), el("b", { textContent: s.name }), parts.plc,
+          el("div", { className: "dim", textContent: s.where }), parts.text);
         cards.set(s.name, parts);
         return parts;
       };
       const devices = state.devices.map(d => {
-        const p = station(d, "Device");
+        const p = station(d);
         p.line = el("div", { className: "plcn-line" }, el("i"), el("i"));
         p.plug = el("button", { type: "button", onclick: () => model.send({ type: "plug", device: d.name, on: !p.plugged }) });
         p.node.append(p.plug);
         return el("div", { className: "plcn-branch" }, p.line, p.node);
       });
-      map.replaceChildren(station(c, "Controller").node, el("div", { className: "plcn-devices" }, ...devices));
+      map.replaceChildren(station(c).node, el("div", { className: "plcn-devices" }, ...devices));
     }
     const plc = (p, s) => { setText(p.plc, s.plc || "OFF"); p.plc.className = "plcn-plc " + (s.plc || "off").toLowerCase(); };
     plc(cards.get(c.name), c);
@@ -72,9 +74,9 @@ function render({ model, el: root }) {
       plc(p, d);
       p.plugged = d.plugged;
       setText(p.plug, d.plugged ? "Unplug cable" : "Plug in cable");
-      p.plug.title = d.plugged ? "Simulates a broken cable. The connection is lost after the watchdog time" : "The controller finds the device again by its name";
+      p.plug.title = d.plugged ? state.chain ? "Simulates a broken cable. The slaves behind it are cut off, too" : "Simulates a broken cable. The connection is lost after the watchdog time" : state.chain ? "The master finds the slave again and starts it" : "The controller finds the device again by its name";
       p.line.className = `plcn-line ${d.state}${d.plugged ? "" : " cut"}`;
-      setText(p.text, `${d.state === "data" && !d.online ? "Connected, a PLC is in STOP" : STATE[d.state]}${d.text ? ": " + d.text : ""}\nevery ${d.update} ms, watchdog ${d.watchdog} ms`);
+      setText(p.text, `${d.state === "data" && !d.online ? "Connected, a PLC is in STOP" : STATE[d.state]}${d.text ? ": " + d.text : ""}\n${d.detail}`);
       p.text.classList.toggle("bad", d.state === "error");
     }
     const all = state.devices.flatMap(d => d.signals);
@@ -86,8 +88,8 @@ function render({ model, el: root }) {
   // -- list --
   const fits = r => !words || r.join(" ").toLowerCase().includes(words);
   function line(r) {
-    const [no, t, from, to, protocol, size, info] = r;
-    const tr = el("tr", { className: KIND[protocol] ?? "" }, ...[no, (t / 1000).toFixed(4), from, to, protocol, size, info].map(textContent => el("td", { textContent })));
+    const [no, t, from, to, protocol, size, info, kind] = r;
+    const tr = el("tr", { className: KIND[protocol] ?? (kind === "setup" ? "cm" : kind) }, ...[no, (t / 1000).toFixed(state.chain ? 6 : 4), from, to, protocol, size, info].map(textContent => el("td", { textContent })));
     tr.dataset.no = no;
     tr.classList.toggle("chosen", no === chosen);
     return tr;
@@ -181,7 +183,7 @@ function render({ model, el: root }) {
   function onMessage(msg) {
     if (msg.type === "data") {
       state = msg.state;
-      setText(title, `${state.protocol} network ${state.name}`);
+      setText(title, `${state.title} network ${state.name}`);
       setText(counter, `${state.count.toLocaleString("en-US")} telegrams`);
       box.classList.remove("lost");
       drawMap();

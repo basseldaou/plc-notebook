@@ -83,9 +83,15 @@
         },
         {
           "id": "network",
-          "label": "&Network",
+          "label": "PROFI&NET network",
           "name": "Line",
           "code": "// Run this in the notebook of the controller. PLC_1 and PLC_2 are the names behind CONFIGURATION\nNETWORK ${name} : PROFINET\n  CONTROLLER PLC_1;\n\n  DEVICE PLC_2 (UPDATE := T#16ms, WATCHDOG := 3)\n    PLC_1.Command => PLC_2.Command;\n    PLC_2.Done    => PLC_1.Done;\n    // ONLINE     => PLC_1.Partner;       // TRUE while connected\n  END_DEVICE\nEND_NETWORK"
+        },
+        {
+          "id": "ethercat",
+          "label": "&EtherCAT network",
+          "name": "Line",
+          "code": "// Run this in the notebook of the master. PLC_1 and PLC_2 are the names behind CONFIGURATION\nNETWORK ${name} : ETHERCAT\n  MASTER PLC_1 (CYCLE := T#10ms);\n\n  SLAVE PLC_2 (WATCHDOG := T#100ms)\n    PLC_1.Command => PLC_2.Command;\n    PLC_2.Done    => PLC_1.Done;\n    // ONLINE     => PLC_1.Partner;       // TRUE while connected\n  END_SLAVE\nEND_NETWORK"
         }
       ],
       "items": {

@@ -6,7 +6,7 @@ share no code, so an error in one shows up in the other.
 import struct
 import uuid
 
-from .engine.library import PRIM_INT
+from .wire import Reader, hexa, ip_text, mac_text, name_text, signal_fields, uuid_text
 
 PN, IP4, ARP, VLAN = 0x8892, 0x0800, 0x0806, 0x8100
 RPC_PORT = 0x8894
@@ -21,66 +21,6 @@ REQ_ID, RES_ID, SET_ID, ALARM_LOW = 0xFEFE, 0xFEFF, 0xFEFD, 0xFE01
 _IFACE = "-6c97-11d1-8271-00a02442df7d"
 DEVICE_IFACE, CONTROLLER_IFACE = uuid.UUID("dea00001" + _IFACE).bytes, uuid.UUID("dea00002" + _IFACE).bytes
 DAP_IDENT, OUT_IDENT, IN_IDENT = 1, 0x20, 0x10
-
-
-# ── process data ─────────────────────────────────────────────────────────────
-def size_of(ts):
-    """Bytes of a type in a telegram; 0 for a BOOL, which is one bit; None if it cannot be sent"""
-    if ts == "BOOL":
-        return 0
-    if ts.startswith("ENUM:"):
-        return 2
-    if ts in PRIM_INT:
-        lo, hi = PRIM_INT[ts]
-        return (hi - lo).bit_length() // 8
-    return {"REAL": 4, "LREAL": 8, "TIME": 4, "LTIME": 8}.get(ts)
-
-
-class Area:
-    """Signals that travel together. BOOLs next to each other share a byte."""
-
-    def __init__(self, signals):
-        self.signals, self.places, at, bit = signals, [], 0, 8      # signals: [(from, to, type)]
-        for _, _, ts in signals:
-            n = size_of(ts)
-            if n == 0:
-                if bit > 7:
-                    at, bit = at + 1, 0
-                self.places.append((at - 1, bit))
-                bit += 1
-            else:
-                self.places.append((at, None))
-                at, bit = at + n, 8
-        self.size = at
-
-    def pack(self, values):
-        out = bytearray(self.size)
-        for (_, _, ts), (at, bit), v in zip(self.signals, self.places, values):
-            if bit is not None:
-                out[at] |= bool(v) << bit
-            elif ts in ("REAL", "LREAL"):
-                struct.pack_into(">f" if ts == "REAL" else ">d", out, at, v)
-            else:
-                n = size_of(ts)
-                if ts == "TIME":                     # 32 bits of milliseconds
-                    v = max(-2**31, min(2**31 - 1, v))
-                out[at:at + n] = (v & (1 << 8 * n) - 1).to_bytes(n, "big")
-        return bytes(out)
-
-    def unpack(self, data):
-        values = []
-        for (_, _, ts), (at, bit) in zip(self.signals, self.places):
-            if bit is not None:
-                values.append(bool(data[at] >> bit & 1))
-            elif ts in ("REAL", "LREAL"):
-                values.append(struct.unpack_from(">f" if ts == "REAL" else ">d", data, at)[0])
-            else:
-                signed = ts not in PRIM_INT or PRIM_INT[ts][0] < 0
-                values.append(int.from_bytes(data[at:at + size_of(ts)], "big", signed=signed))
-        return values
-
-    def zeros(self):
-        return [False if ts == "BOOL" else 0.0 if ts in ("REAL", "LREAL") else 0 for _, _, ts in self.signals]
 
 
 class Cyclic:
@@ -257,81 +197,6 @@ def abort(dst, src):
 
 
 # ── explaining ───────────────────────────────────────────────────────────────
-class _Reader:
-    """Walks through the bytes. Every field becomes {n: name, v: value, e: explanation, at: [first, end], sub: [...]}."""
-
-    def __init__(self, data):
-        self.data, self.p, self.top = data, 0, []
-        self.open = [self.top]
-
-    def group(self, name, explain=""):
-        return _Group(self, name, explain)
-
-    def raw(self, n):
-        piece = self.data[self.p:self.p + n]
-        if len(piece) < n:
-            raise ValueError("The telegram is too short")
-        self.p += n
-        return piece
-
-    def field(self, name, n, explain="", show=None):
-        """-> the number. show: function(number) -> text, or a dictionary of names"""
-        at, piece = self.p, self.raw(n)
-        v = int.from_bytes(piece, "big")
-        if isinstance(show, dict):
-            text = f"{show.get(v, 'unknown')} (0x{v:0{2 * n}x})"
-        elif callable(show):
-            text = show(v)
-        else:
-            text = str(v)
-        self.note(name, text, explain, at)
-        return v
-
-    def bytes(self, name, n, show, explain=""):
-        at, piece = self.p, self.raw(n)
-        self.note(name, show(piece), explain, at)
-        return piece
-
-    def note(self, name, text, explain, at, end=None):
-        node = dict(n=name, v=text, e=explain, at=[at, self.p if end is None else end], sub=[])
-        self.open[-1].append(node)
-        return node
-
-
-class _Group:
-    def __init__(self, r, name, explain):
-        self.r, self.node = r, dict(n=name, v="", e=explain, at=[r.p, r.p], sub=[])
-        r.open[-1].append(self.node)
-
-    def __enter__(self):
-        self.r.open.append(self.node["sub"])
-        return self.node
-
-    def __exit__(self, *_):
-        self.r.open.pop()
-        self.node["at"][1] = self.r.p
-
-
-def mac_text(b):
-    return b.hex(":")
-
-
-def ip_text(b):
-    return ".".join(map(str, b))
-
-
-def _hex(n):
-    return lambda v: f"0x{v:0{n}x}"
-
-
-def _uuid(b):
-    return str(uuid.UUID(bytes=bytes(b)))
-
-
-def _name(b):
-    return b.decode("ascii", "replace")
-
-
 _FRAMES = {REQ_ID: "DCP identify request", RES_ID: "DCP identify response", SET_ID: "DCP get or set", ALARM_LOW: "Alarm, low priority"}
 _DCP_OPTIONS = {(1, 2): "IP address", (2, 1): "Type of station", (2, 2): "Name of station", (2, 3): "Device ID", (2, 4): "Device role",
                 (5, 4): "Response"}
@@ -351,7 +216,7 @@ SLOTS = {0: "head of the device", 1: "outputs of the controller", 2: "inputs of 
 
 def explain(frame, cyclic=None, texts=None):
     """-> (fields, protocol, info). cyclic: the layout of a cyclic telegram; texts: values as text, for its signals"""
-    r = _Reader(frame)
+    r = Reader(frame)
     try:
         protocol, info = _ethernet(r, cyclic, texts)
     except (ValueError, IndexError) as e:
@@ -413,14 +278,14 @@ def _ip(r):
         r.field("Fragment", 2, "0: the packet is not divided.")
         r.field("Time to live", 1, "Every router counts it down. At 0 the packet is thrown away.")
         r.field("Protocol", 1, "", {17: "UDP"})
-        r.field("Checksum", 2, "Protects this header.", _hex(4))
+        r.field("Checksum", 2, "Protects this header.", hexa(4))
         a, b = r.bytes("Source", 4, ip_text), r.bytes("Destination", 4, ip_text)
         g["v"] = f"{ip_text(a)} → {ip_text(b)}, {length} bytes"
     with r.group("UDP", "Carries single messages between two programs. The ports say which programs."):
         r.field("Source port", 2)
         r.field("Destination port", 2, "34964 (0x8894) is the port of the PROFINET connection manager.")
         r.field("Length", 2)
-        r.field("Checksum", 2, "", _hex(4))
+        r.field("Checksum", 2, "", hexa(4))
     return _rpc(r)
 
 
@@ -428,17 +293,17 @@ def _rpc(r):
     with r.group("DCE/RPC", "A remote call: \"carry out this function and send me the result\". PROFINET uses it for connecting.") as g:
         r.field("Version", 1)
         kind = r.field("Kind", 1, "", {0: "request", 2: "response"})
-        r.field("Flags", 2, "", _hex(4))
+        r.field("Flags", 2, "", hexa(4))
         r.bytes("Representation", 3, bytes.hex, "00: numbers with the highest byte first (big endian).")
         r.field("Serial number, high", 1)
-        r.bytes("Object", 16, _uuid, "Which device: the last digits are instance, device ID and vendor ID.")
-        to = r.bytes("Interface", 16, _uuid, "dea00001: the device carries it out. dea00002: the controller.")
-        r.bytes("Activity", 16, _uuid, "Request and response of the same conversation have the same number.")
+        r.bytes("Object", 16, uuid_text, "Which device: the last digits are instance, device ID and vendor ID.")
+        to = r.bytes("Interface", 16, uuid_text, "dea00001: the device carries it out. dea00002: the controller.")
+        r.bytes("Activity", 16, uuid_text, "Request and response of the same conversation have the same number.")
         r.field("Boot time", 4)
         r.field("Interface version", 4)
         r.field("Sequence number", 4)
         op = r.field("Operation", 2, "", _OPERATIONS)
-        r.field("Hints", 4, "", _hex(8))
+        r.field("Hints", 4, "", hexa(8))
         r.field("Length of body", 2)
         r.field("Fragment", 2)
         r.field("Protection", 1)
@@ -468,36 +333,36 @@ def _block_fields(r):
     kind = int.from_bytes(r.data[r.p:r.p + 2], "big")
     name, why = _BLOCKS.get(kind, (f"Block 0x{kind:04x}", ""))
     with r.group(name, why) as g:
-        r.field("Block type", 2, "", _hex(4))
+        r.field("Block type", 2, "", hexa(4))
         n = r.field("Block length", 2, "Bytes that follow in this block.")
         end = r.p + n
         r.field("Block version", 2, "", lambda v: f"{v >> 8}.{v & 255}")
         if kind in (0x0101, 0x8101):
             r.field("Type of relation", 2, "", {1: "one controller, one device"})
-            r.bytes("AR number", 16, _uuid, "Identifies this connection. A new connection gets a new number.")
+            r.bytes("AR number", 16, uuid_text, "Identifies this connection. A new connection gets a new number.")
             r.field("Session key", 2, "Goes up with every new attempt.")
             r.bytes("MAC of the sender", 6, mac_text)
             if kind == 0x0101:
-                r.bytes("Object", 16, _uuid)
-                r.field("Properties", 4, "Connection is active; the controller sends the parameters.", _hex(8))
+                r.bytes("Object", 16, uuid_text)
+                r.field("Properties", 4, "Connection is active; the controller sends the parameters.", hexa(8))
                 r.field("Longest pause", 2, "If the device is silent for longer while connecting, the controller gives up.", lambda v: f"{v / 10:g} s")
-                r.field("Telegram type", 2, "", _hex(4))
+                r.field("Telegram type", 2, "", hexa(4))
                 length = r.field("Length of name", 2)
-                g["v"] = _name(r.bytes("Name of the controller", length, _name))
+                g["v"] = name_text(r.bytes("Name of the controller", length, name_text))
             else:
-                r.field("Telegram type", 2, "", _hex(4))
+                r.field("Telegram type", 2, "", hexa(4))
         elif kind == 0x0102:
             way = r.field("Direction", 2, "Seen from the controller.", {1: "input, device to controller", 2: "output, controller to device"})
             r.field("Reference", 2)
-            r.field("Telegram type", 2, "", _hex(4))
+            r.field("Telegram type", 2, "", hexa(4))
             r.field("Class", 4, "RT class 1: real time by priority, with ordinary switches.", lambda v: f"RT class {(v & 15) - 1 or 1}")
             size = r.field("Data length", 2, "Bytes of data in every telegram, at least 40.")
-            r.field("Frame ID", 2, "0xffff: the receiver, here the device, may choose it.", _hex(4))
+            r.field("Frame ID", 2, "0xffff: the receiver, here the device, may choose it.", hexa(4))
             clock = r.field("Send clock", 2, "In units of 31.25 µs. 32 makes 1 ms.", lambda v: f"{v} = {v / 32:g} ms")
             ratio = r.field("Reduction ratio", 2, "Only every n-th send clock has a telegram. Send clock × ratio = update time.")
             r.field("Phase", 2, "In which of these clocks it is sent.")
             r.field("Sequence", 2)
-            r.field("Offset in the clock", 4, "0xffffffff: as soon as possible.", _hex(8))
+            r.field("Offset in the clock", 4, "0xffffffff: as soon as possible.", hexa(8))
             dog = r.field("Watchdog factor", 2, "After this many missing telegrams the receiver ends the connection.",
                           lambda v: f"{v} × {clock * ratio / 32:g} ms = {v * clock * ratio / 32:g} ms")
             r.field("Data hold factor", 2, "For this long the receiver keeps the last values.")
@@ -513,8 +378,8 @@ def _block_fields(r):
             g["v"] = f"{'input' if way == 1 else 'output'}, {size} bytes every {clock * ratio / 32:g} ms, watchdog {dog}"
         elif kind == 0x0103:
             r.field("Type", 2, "", {1: "alarm"})
-            r.field("Telegram type", 2, "", _hex(4))
-            r.field("Properties", 4, "", _hex(8))
+            r.field("Telegram type", 2, "", hexa(4))
+            r.field("Properties", 4, "", hexa(8))
             r.field("Timeout", 2, "In units of 100 ms.")
             r.field("Repetitions", 2)
             r.field("Reference", 2)
@@ -525,11 +390,11 @@ def _block_fields(r):
             for _ in range(r.field("Profiles", 2)):
                 r.field("Profile (API)", 4)
                 slot = r.field("Slot", 2, "The place of a module in the device.", lambda v: f"{v}, {SLOTS.get(v, 'module')}")
-                r.field("Module ID", 4, "The type of the module. It must be the one in the device.", _hex(8))
+                r.field("Module ID", 4, "The type of the module. It must be the one in the device.", hexa(8))
                 r.field("Properties", 2)
                 for _ in range(r.field("Submodules", 2)):
                     r.field("Subslot", 2)
-                    r.field("Submodule ID", 4, "", _hex(8))
+                    r.field("Submodule ID", 4, "", hexa(8))
                     r.field("Properties", 2, "", {0: "no data", 1: "input", 2: "output", 3: "input and output"})
                     r.field("Data description", 2, "", {1: "input", 2: "output"})
                     size = r.field("Data length", 2, "Bytes of the signals in this slot.")
@@ -539,7 +404,7 @@ def _block_fields(r):
         elif kind == 0x8102:
             way = r.field("Direction", 2, "", {1: "input", 2: "output"})
             r.field("Reference", 2)
-            number = r.field("Frame ID", 2, "The cyclic telegram has this number from now on.", _hex(4))
+            number = r.field("Frame ID", 2, "The cyclic telegram has this number from now on.", hexa(4))
             g["v"] = f"{'input' if way == 1 else 'output'}: 0x{number:04x}"
         elif kind == 0x8103:
             r.field("Type", 2, "", {1: "alarm"})
@@ -547,7 +412,7 @@ def _block_fields(r):
             r.field("Longest alarm", 2, "Bytes.")
         elif kind & 0x7FFF in (0x0110, 0x0112):
             r.field("Reserved", 2)
-            r.bytes("AR number", 16, _uuid, "Identifies the connection, as in the connect request.")
+            r.bytes("AR number", 16, uuid_text, "Identifies the connection, as in the connect request.")
             r.field("Session key", 2)
             r.field("Alarm number", 2)
             command = r.field("Command", 2, "", _COMMANDS)
@@ -562,7 +427,7 @@ def _explain_dcp(r):
     with r.group("DCP", "Discovery and configuration protocol: finds stations by their name and gives them an IP address."):
         service = r.field("Service", 1, "", {3: "get", 4: "set", 5: "identify"})
         kind = r.field("Kind", 1, "", {0: "request", 1: "response"})
-        xid = r.field("Transaction", 4, "The response has the same number as its request.", _hex(8))
+        xid = r.field("Transaction", 4, "The response has the same number as its request.", hexa(8))
         r.field("Response delay", 2, "With many devices, each one waits a little, so that not all answer at once.")
         length = r.field("Length", 2, "Bytes of the blocks below.")
         end, found = r.p + length, {}
@@ -582,8 +447,8 @@ def _explain_dcp(r):
                     r.bytes("Router", 4, ip_text, "0.0.0.0: no router.")
                     g["v"] = ip_text(found[title])
                 elif (option, sub) == (2, 3):
-                    r.field("Vendor ID", 2, "Every manufacturer has its number. 0xffff belongs to nobody: this station is simulated.", _hex(4))
-                    r.field("Device ID", 2, "", _hex(4))
+                    r.field("Vendor ID", 2, "Every manufacturer has its number. 0xffff belongs to nobody: this station is simulated.", hexa(4))
+                    r.field("Device ID", 2, "", hexa(4))
                 elif (option, sub) == (2, 4):
                     r.field("Role", 1, "", {1: "IO device", 2: "IO controller"})
                     r.field("Reserved", 1)
@@ -591,14 +456,14 @@ def _explain_dcp(r):
                     r.field("Answers to option", 2, "", lambda v: f"{v >> 8}.{v & 255}")
                     g["v"] = "OK" if r.field("Error", 1, "0: carried out.") == 0 else "error"
                 else:
-                    found[title] = r.bytes(title, n, _name, "PROFINET recognizes a device by this name, not by its IP address. "
+                    found[title] = r.bytes(title, n, name_text, "PROFINET recognizes a device by this name, not by its IP address. "
                                            "After replacing a device, the new one only needs the same name." if (option, sub) == (2, 2) else "")
-                    g["v"] = _name(found[title])
+                    g["v"] = name_text(found[title])
                 if n % 2:
                     r.field("Padding", 1, "Every block has an even length.")
     name, ip = found.get("Name of station"), found.get("IP address")
     if service == 5:
-        text = f"Identify request, name \"{_name(name)}\"" if kind == 0 else f"Identify response, name \"{_name(name)}\", IP {ip_text(ip)}"
+        text = f"Identify request, name \"{name_text(name)}\"" if kind == 0 else f"Identify response, name \"{name_text(name)}\", IP {ip_text(ip)}"
     else:
         text = f"Set request, IP {ip_text(ip)}" if kind == 0 else "Set response, OK"
     return "PN-DCP", f"{text}, Xid 0x{xid:x}"
@@ -609,11 +474,11 @@ def _alarm(r):
         r.field("To endpoint", 2)
         r.field("From endpoint", 2)
         r.field("Kind", 1, "", lambda v: {1: "data", 3: "acknowledgement", 4: "error"}.get(v & 15, "?"))
-        r.field("Flags", 1, "", _hex(2))
-        r.field("Send number", 2, "", _hex(4))
-        r.field("Acknowledges", 2, "", _hex(4))
+        r.field("Flags", 1, "", hexa(2))
+        r.field("Send number", 2, "", hexa(4))
+        r.field("Acknowledges", 2, "", hexa(4))
         r.field("Length", 2)
-        code = r.field("Status", 4, "0xcf81fd05: the receiver got no cyclic telegram within the watchdog time, so it ends the connection.", _hex(8))
+        code = r.field("Status", 4, "0xcf81fd05: the receiver got no cyclic telegram within the watchdog time, so it ends the connection.", hexa(8))
     return "PNIO-AL", "Error: watchdog expired, connection ended" if code == 0xCF81FD05 else f"Alarm, status 0x{code:08x}"
 
 
@@ -626,11 +491,8 @@ def _cyclic(r, frame_id, cyclic, texts):
         with r.group("Data", "The signals. Both sides know from the connect request what stands where, so the telegram holds only values.") as g:
             for at, n, what, slot in cyclic.parts:
                 if what == "data":
-                    for (source, goal, ts), (off, bit), text in zip(cyclic.area.signals, cyclic.area.places, texts):
-                        place = base + at + off
-                        r.note(source, text, f"{ts.split(':')[-1]}" + (f", bit {bit} of this byte" if bit is not None else ", highest byte first")
-                               + f". The receiver writes it to {goal}.", place, place + (size_of(ts) or 1))
-                        k += 1
+                    signal_fields(r, cyclic.area, base + at, texts)
+                    k = len(texts)
                     r.p = base + at + n
                 else:
                     r.p = base + at
@@ -643,11 +505,19 @@ def _cyclic(r, frame_id, cyclic, texts):
                 r.note("Padding", f"{end - at} bytes", "Cyclic data has at least 40 bytes.", at)
             g["v"] = f"{k} signal{'s' if k != 1 else ''}"
     with r.group("Status", "The end of every cyclic telegram.") as g:
-        count = r.field("Cycle counter", 2, "Counts in units of 31.25 µs. The receiver sees from it whether a telegram is new.", lambda v: f"{v} = {v / 32:g} ms")
-        bits = ((0x01, "primary", "backup"), (0x04, "data valid", "data not valid"), (0x10, "PLC in RUN", "PLC in STOP"), (0x20, "no problem", "problem"))
-        words = lambda v: ", ".join(a if v & m else b for m, a, b in bits)      # noqa: E731
+        r.field("Cycle counter", 2, "Counts in units of 31.25 µs. The receiver sees from it whether a telegram is new.", lambda v: f"{v} = {v / 32:g} ms")
         status = r.field("Data status", 1, "Bit 0: primary connection. Bit 2: data valid. Bit 4: the sender is in RUN. Bit 5: no problem.",
-                         lambda v: f"0x{v:02x}: {words(v)}")
+                         lambda v: f"0x{v:02x}: {_status_text(v)}")
         r.field("Transfer status", 1, "0: sent without error.")
-        g["v"] = words(status)
-    return "PNIO", f"RTC1, ID 0x{frame_id:04x}, cycle {count} ({words(status)})"
+        g["v"] = _status_text(status)
+    return "PNIO", cyclic_text(r.data)
+
+
+def _status_text(v):
+    bits = ((0x01, "primary", "backup"), (0x04, "data valid", "data not valid"), (0x10, "PLC in RUN", "PLC in STOP"), (0x20, "no problem", "problem"))
+    return ", ".join(a if v & m else b for m, a, b in bits)
+
+
+def cyclic_text(frame):
+    """For the list of telegrams"""
+    return f"RTC1, ID 0x{int.from_bytes(frame[18:20], 'big'):04x}, cycle {int.from_bytes(frame[-4:-2], 'big')} ({_status_text(frame[-2])})"

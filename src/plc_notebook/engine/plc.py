@@ -40,6 +40,7 @@ class VirtualPLC:
     def reset(self):
         """Cold start: re-initialise every variable, clear the I/O image and the trace."""
         self.rt = rt = RT(self.max_loops)
+        self._known = {}                           # path -> result of _resolve
         self.ns = ns = runtime_namespace(rt)
         exec(self._code, ns)
         self.G = ns["_G"]
@@ -93,6 +94,8 @@ class VirtualPLC:
     # ── variable access by name ──────────────────────────────────────────
     def _resolve(self, path):
         """'t1.ET' / 'buf[2]' / 'Prog.x' -> (owner, attr, index, type_string)"""
+        if path in self._known:
+            return self._known[path]
         parts = [p for p in path.replace(" ", "").split(".") if p]
         cur = self.main
         if len(parts) > 1 and parts[0].upper() in self.progs:
@@ -115,7 +118,10 @@ class VirtualPLC:
                 if idx is not None:
                     arr = getattr(cur, attr)
                     ts = arr.et
-                return cur, attr, idx, ts
+                found = cur, attr, idx, ts
+                if i == 0:                         # not through instances: an interface variable can point to another one later
+                    self._known[path] = found
+                return found
             cur = getattr(cur, attr)
             if idx is not None:
                 cur = cur[idx]

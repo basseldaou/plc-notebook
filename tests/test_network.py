@@ -8,6 +8,7 @@ import helpers  # noqa: F401
 from plc_notebook import profinet as pn
 from plc_notebook.project import CellError, Project, split_cell
 from plc_notebook.runtime import Runtime, RuntimeFault
+from plc_notebook.wire import Area
 
 FILLER = """TYPE E_Mode : (Idle, Busy); END_TYPE
 PROGRAM P VAR Go : BOOL := TRUE; Speed : REAL := 12.5; Pause : TIME := T#1s5ms; Mode : E_Mode := E_Mode.Busy; List : ARRAY[0..2] OF INT;
@@ -58,8 +59,8 @@ class Telegrams(unittest.TestCase):
     def setUp(self):
         types = ["BOOL", "BOOL", "INT", "REAL", "LREAL", "TIME", "BOOL", "ENUM:E", "UDINT"]
         self.values = [True, False, -2, 1.5, -0.1, -1005, True, 3, 4_000_000_000]
-        self.area = pn.Area([(f"A.s{i}", f"B.s{i}", t) for i, t in enumerate(types)])
-        self.back = pn.Area([("B.x", "A.x", "BOOL")])
+        self.area = Area([(f"A.s{i}", f"B.s{i}", t) for i, t in enumerate(types)])
+        self.back = Area([("B.x", "A.x", "BOOL")])
         self.a, self.b = bytes([2, 0, 0, 0, 0, 1]), bytes([2, 0, 0, 0, 0, 2])
 
     def flat(self, fields):
@@ -77,7 +78,7 @@ class Telegrams(unittest.TestCase):
         self.assertEqual(out.read(out.build(self.b, self.a, self.values, False, 10)), (self.area.zeros(), False))
 
     def test_an_empty_direction(self):
-        none = pn.Area([])
+        none = Area([])
         for is_out in (True, False):
             layout = pn.Cyclic(self.area, none, is_out, 0x8000)
             values = self.values if is_out else []
@@ -116,7 +117,7 @@ class Telegrams(unittest.TestCase):
             pn.explain(frame[:n])
 
 
-class Exchange(unittest.TestCase):
+class Runs(unittest.TestCase):
     def setUp(self):
         self.rt = Runtime()
         self.addCleanup(self.close)
@@ -133,6 +134,11 @@ class Exchange(unittest.TestCase):
     def load(self, name, source, owner="a"):
         self.ask("download", owner, name=name, source=source, origins=[], cycle_ms=5, program="P")
 
+    def values(self, plc, *paths):
+        return [r[1] for r in self.ask("values", name=plc, paths=list(paths))["rows"]]
+
+
+class Exchange(Runs):
     def both(self, *args, **kw):
         self.load("Filler", FILLER)
         self.load("Capper", CAPPER, "b")
@@ -140,9 +146,6 @@ class Exchange(unittest.TestCase):
 
     def device(self):
         return self.ask("network", name="Line")["devices"][0]
-
-    def values(self, plc, *paths):
-        return [r[1] for r in self.ask("values", name=plc, paths=list(paths))["rows"]]
 
     def until(self, check, what, seconds=6):
         end = time.time() + seconds

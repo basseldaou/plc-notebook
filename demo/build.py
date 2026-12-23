@@ -64,10 +64,17 @@ EXAMPLES = {
                            "Press **Start**. Then press **Unplug cable** and watch what happens. Click a telegram: every byte is explained."),
     "12_profinet_capper": ("Capper PLC", "The second PLC of the PROFINET example.",
                            "This PLC gets its orders from the **PROFINET** tab. Open that one and press **Start**."),
+    "13_ethercat_winder": ("EtherCAT", "A master and two drives in a line. One telegram runs through all of them.",
+                           "Press **Start** and wait until the rolls turn. Then unplug the cable of the **rewinder**: the master stops both drives, so the paper stays whole."),
+    "14_ethercat_unwinder": ("Unwinder PLC", "The first drive of the EtherCAT example.",
+                             "This drive gets its orders from the **EtherCAT** tab. Open that one and press **Start**."),
+    "15_ethercat_rewinder": ("Rewinder PLC", "The second drive of the EtherCAT example.",
+                             "This drive gets its orders from the **EtherCAT** tab. Open that one and press **Start**."),
 }
 
 # These work with the PLC of another example, which has to start first.
-NEEDS = {"02_operator": "01_conveyor", "11_profinet_filler": "12_profinet_capper"}
+NEEDS = {"02_operator": ["01_conveyor"], "11_profinet_filler": ["12_profinet_capper"],
+         "13_ethercat_winder": ["14_ethercat_unwinder", "15_ethercat_rewinder"]}
 
 
 def read(path):
@@ -96,6 +103,7 @@ def tab_names(text):
     text = text.replace("**Run all cells** (*Run > Run All Cells*), then operate the machine in the dashboard at the end. It is",
                         "Operate the machine in the dashboard. It is")
     text = re.sub(r"Run (`\d\d_\w+\.ipynb`) first and leave it open\. ", r"\1 is already running. ", text)
+    text = re.sub(r"Run (`\d\d_\w+\.ipynb` and `\d\d_\w+\.ipynb`) first and leave them open\. ", r"\1 are already running. ", text)
     text = text.replace("**Run all cells** here, then press", "Press").replace("**Run all cells** (*Run > Run All Cells*) and leave this notebook open. Then open", "Its partner is the tab")
     text = text.replace(" Run the cells from top to bottom, then open", " Afterwards open").replace(" Run the cells from top to bottom.", "")
     return re.sub(r"`(\d\d_\w+)\.ipynb`", lambda m: f"**{EXAMPLES[m[1]][0]}**", text)
@@ -117,7 +125,7 @@ def own_notebook():
 
 
 def notebooks():
-    """stage: the cell whose dashboard stands at the top. needs: a notebook that must run before."""
+    """stage: the cell whose dashboard stands at the top. needs: the notebooks that must run before."""
     def book(name, title, tip, hint, cells, **more):
         stage = max(i for i, c in enumerate(cells) if c["type"] == "code" and "END_DASHBOARD" in c["source"])
         return dict(name=name, title=title, tip=tip, hint=hint, cells=cells, stage=stage, **more)

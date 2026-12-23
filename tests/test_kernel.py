@@ -218,7 +218,7 @@ class KernelTest(unittest.TestCase):
                 if path.name.startswith("01"):
                     self.assertRegex(shown, r"delay\.Q +\= TRUE")
                     self.assertRegex(shown, r"counter\.CV = 1\n +Full +\= FALSE")
-                if path.name.startswith("11"):
+                if path.name[:2] in ("11", "13"):
                     self.assertIn("Capture", shown)
                 if path.name.startswith("10"):
                     self.assertRegex(shown, r"Batches = 1\n +Total +\= 850\n +Level +\= 0\n +Step +\= READY.*\n +Message = 'Recipe is valid'")

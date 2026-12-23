@@ -20,7 +20,7 @@ from . import __version__
 from .engine import STError, VirtualPLC
 from .engine.library import PRIM_ALL, PRIM_INT, _conv, fmt_time
 from .engine.parser import VAR_SECTIONS, Parser, lex
-from .network import Network, NetworkError, digest as network_digest
+from .network import NetworkError, digest as network_digest, make_network
 from .project import locate
 from .recorder import Recorder
 
@@ -509,7 +509,7 @@ class Runtime:
                     ready.append(old)
                     continue
                 try:
-                    ready.append(Network(spec, self.plcs, owner, key))
+                    ready.append(make_network(spec, self.plcs, owner, key))
                 except NetworkError as e:
                     raise RuntimeFault(f"NETWORK {spec['name']} does not fit the PLCs:\n    " + "\n    ".join(e.args[0])) from None
             names = {n.name.upper() for n in ready}

@@ -25,7 +25,8 @@ _WORDS = sorted(RESERVED | set(BUILTINS) | {s["text"] for s in STD_FBS.values()}
                 {"CONFIGURATION", "END_CONFIGURATION", "RESOURCE", "END_RESOURCE", "ON", "TASK", "WITH", "INTERVAL",
                  "PRIORITY", "GET", "SET", "TRUE", "FALSE", "BOOL", "INT", "DINT", "REAL", "LREAL", "TIME", "STRING", "WORD",
                  "BYTE", "UINT", "UDINT", "END_DASHBOARD", "GROUP", "END_GROUP", "COLOR", "ENABLE", "UNIT", "DECIMALS",
-                 "SECONDS", "USES", "RECIPE", "END_RECIPE", "NETWORK", "END_NETWORK", "PROFINET", "CONTROLLER", "DEVICE", "END_DEVICE", "UPDATE", "WATCHDOG", "ONLINE"} | set(KINDS))
+                 "SECONDS", "USES", "RECIPE", "END_RECIPE", "NETWORK", "END_NETWORK", "PROFINET", "CONTROLLER", "DEVICE", "END_DEVICE", "UPDATE", "WATCHDOG", "ONLINE",
+                 "ETHERCAT", "MASTER", "SLAVE", "END_SLAVE", "CYCLE"} | set(KINDS))
 
 
 def _default_name(session):
@@ -150,8 +151,8 @@ class PlcKernel(IPythonKernel):
         own = {c.network["name"] for c in chunks if c.network}
         for net in (s for s in states if s["name"] in own):
             away = [s["name"] for s in [net["controller"], *net["devices"]] if not s["plc"]]
-            self._print(f"OK. Network {net['name']} ({net['protocol']}): controller {net['controller']['name']}, "
-                        f"device{'s' if len(net['devices']) > 1 else ''} {', '.join(d['name'] for d in net['devices'])}"
+            self._print(f"OK. Network {net['name']} ({net['title']}): {net['controller']['role'].lower()} {net['controller']['name']}, "
+                        f"{net['devices'][0]['role'].lower()}{'s' if len(net['devices']) > 1 else ''} {', '.join(d['name'] for d in net['devices'])}"
                         + (f". Waiting for PLC {', '.join(away)}: run its notebook as well" if away else ""))
 
     def _capture(self, name, cell_id):
