@@ -58,6 +58,8 @@ EXAMPLES = {
                                "Switch on **Turn shaft** and **Couple roller**, then press **Couple bar**."),
     "07_motion_pick_and_place": ("Pick and place", "Two axes and a gripper pack parts into a box.",
                                  "The machine packs by itself. Slow it down with **Speed**, or switch **Parts arrive** off: the gripper waits."),
+    "10_shampoo_plant": ("Shampoo plant", "A mixing plant works by recipe. Choose, make and change recipes on the screen.",
+                         "Choose a recipe, press **Load**, then **Start**. With **New…** or **Change** you write your own recipe."),
 }
 
 

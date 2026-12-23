@@ -54,7 +54,7 @@ function render({ model, el: root }) {
   let values = null, info = null, samples = [], played = 0, last = 0, raf = 0, writes = 0;
   const pending = new Map();                            // element -> number of the write still on its way
   const releases = new Set();                           // buttons pressed at the moment
-  const observers = [];
+  const observers = [], listeners = new Map();          // element -> function for its own messages
   const jumps = new Set(data.elements.flatMap(e => ["position", "feed", "count"].flatMap(o => e.options[o] ?? [])));      // back to the start: no way in between
   let keep = 1000;                                      // ms of history that the elements need
   root.dataset.lmSuppressShortcuts = "true";            // keys belong to the dashboard, not to JupyterLab
@@ -169,8 +169,205 @@ function render({ model, el: root }) {
       });
       return label(e, "wide", input, out, unit(e));
     },
-    AXES: axes, STATES: states, TREND: trend, MOTOR: motor, CONVEYOR: conveyor, PICKPLACE: pickPlace
+    RECIPES: recipes, AXES: axes, STATES: states, TREND: trend, MOTOR: motor, CONVEYOR: conveyor, PICKPLACE: pickPlace, MIXER: mixer
   };
+
+  // -- choose a recipe, see what would change, load it; with EDIT also make and change recipes --
+  function recipes(e, i) {
+    const button = (text, title, onclick, color = "") => el("button", { type: "button", className: "plcd-button " + color, textContent: text, title, onclick });
+    const pick = el("select", { title: "Choose a recipe. Nothing changes before you press Load" });
+    pick.setAttribute("aria-label", e.text);
+    const state = el("div", { className: "plcd-recipe-state", role: "status" }), problem = el("div", { className: "plcd-recipe-problem", role: "alert" });
+    const rows = el("tbody"), middle = el("th"), canEdit = e.options.edit !== undefined;
+    let list = e.recipes, states = null, first = true, note = "", drawn = "", edit = null;      // edit: { base, new, inputs } while it is changed
+    const load = button("Load", "Writes all values of this recipe into the PLC, in one cycle", () => { first = false; note = ""; act(i, pick.value); }, "blue");
+    const name = el("input", { type: "text", autocomplete: "off", spellcheck: false, placeholder: "Name, such as Shampoo_Mint" });
+    name.setAttribute("aria-label", "Name of the new recipe");
+    const save = () => {
+      const values = {};
+      for (const [path, input] of edit.inputs) values[path] = input.value.trim().replace(/^(-?\d+),(\d+)$/, "$1.$2");
+      setText(problem, "");
+      model.send({ type: "edit", element: i, base: edit.base, new: edit.new, name: edit.new ? name.value : edit.base, values, view });
+    };
+    const begin = isNew => { edit = { base: pick.value, new: isNew, inputs: new Map() }; name.value = note = ""; setText(problem, ""); show(); (isNew ? name : [...edit.inputs.values()][0]).focus(); };
+    const end = () => { edit = null; setText(problem, ""); show(); };
+    const make = button("New…", "A new recipe. It begins with the values of the chosen one", () => begin(true));
+    const change = button("Change", "Changes the values of this recipe. The old ones stay as an older version", () => begin(false));
+    const keep = button("Save", "Saves the recipe. The PLC keeps its values until you press Load", save, "green"), cancel = button("Cancel", "Back without saving", end);
+    const chooser = el("div", { className: "plcd-row" }, el("span", { className: "l", textContent: e.text }), pick, load, ...canEdit ? [make, change] : []);
+    const naming = el("div", { className: "plcd-row" }, el("span", { className: "l" }), name, keep, cancel);
+    const area = el("div", { className: "plcd-recipe" }, chooser, naming, problem, state,
+      el("table", {}, el("thead", {}, el("tr", {}, el("th", { textContent: "Value" }), middle, el("th", { textContent: "PLC now" }))), rows));
+    area.onkeydown = ev => {
+      if (!edit || ev.target.tagName !== "INPUT") return;
+      if (ev.key === "Enter") { ev.preventDefault(); save(); }
+      if (ev.key === "Escape") { ev.preventDefault(); end(); change.focus(); }
+    };
+    const chosen = () => list.find(r => r.name === (edit?.base ?? pick.value)) ?? list[0];
+
+    function show() {
+      if (!list.length) { rows.replaceChildren(); pick.replaceChildren(); return setText(state, "There is no recipe"); }
+      const names = list.map(r => r.name).join("\n"), before = pick.value;
+      if (pick.dataset.names !== names) {
+        pick.dataset.names = names;
+        pick.replaceChildren(...list.map(r => el("option", { value: r.name, textContent: r.name })));
+        if (list.some(r => r.name === before)) pick.value = before;
+      }
+      const r = chosen(), now = states?.[list.indexOf(r)];
+      chooser.hidden = !!edit;
+      naming.hidden = !edit;
+      name.hidden = !edit?.new;
+      setText(naming.firstChild, edit?.new ? "New recipe" : `Change ${r.name}`);
+      setText(middle, edit ? "New value" : "Recipe");
+      const key = JSON.stringify([edit && [edit.base, edit.new], edit ? 0 : r]);          // while you type, the lines stay as they are
+      if (drawn !== key) {
+        drawn = key;
+        rows.replaceChildren(...r.items.map(([path, value, text]) => {
+          const cell = el("td");
+          if (edit) {
+            const input = el("input", { type: "text", value, autocomplete: "off", spellcheck: false });
+            input.setAttribute("aria-label", path);
+            edit.inputs.set(path, input);
+            cell.append(input);
+          } else cell.textContent = value;
+          return el("tr", {}, el("td", {}, path, ...text ? [el("small", { textContent: text })] : []), cell, el("td"));
+        }));
+      }
+      [...rows.children].forEach((tr, n) => {
+        const x = now?.[n], differs = !!x && !x[1] && !edit;
+        tr.className = differs ? "other" : "";
+        setText(tr.lastChild, !x ? "" : x[2] ? "?" : (differs ? "≠ " : "") + x[0]);
+      });
+      const other = now ? now.filter(x => !x[1]).length : 0, active = states?.findIndex(s => s.every(x => x[1])) ?? -1;
+      const head = active >= 0 ? `Active: ${list[active].name}` : "No recipe is active";
+      setText(state, edit ? "Enter saves, Esc cancels. The PLC keeps its values" : note ? note : !now ? ""
+        : other ? `${head}. ${r.name} would change ${other} of ${r.items.length} values` : `Active: ${r.name} (${r.origin})`);
+      state.classList.toggle("on", !!now && !other && !edit && !note);
+    }
+    pick.onchange = () => { first = false; note = ""; show(); };
+    enabled(e, load);
+    for (const b of [make, change, keep]) enabled({ options: { enable: e.options.edit } }, b);
+    listeners.set(i, msg => {
+      if (msg.type === "edited") {
+        if (msg.view !== view || !edit) return;
+        if (!msg.ok) return setText(problem, msg.text);
+        edit = null;
+        note = msg.text;
+        first = false;
+        show();
+        pick.value = msg.name;
+        show();
+        return pick.focus();
+      }
+      ({ recipes: list, states } = msg);
+      if (edit && !list.some(r => r.name === edit.base)) end();
+      show();
+      if (first) { const k = states.findIndex(s => s.every(x => x[1])); if (k >= 0) { pick.value = list[k].name; show(); } first = false; }
+    });
+    show();
+    return area;
+  }
+
+  // -- a mixing vessel with its storage tanks, valves, agitator, jacket and drain --
+  function mixer(e) {
+    const { level, max, unit: u = "", labels, agitator, temperature, heater, cooler, drain } = e.options, H = 408, n = e.refs.length;
+    const TOP = 24, TANK = 62, HEADER = 128, VESSEL = 172, WALL = 296, BOTTOM = 330;      // heights
+    const pic = svg("svg", { height: H, class: "plcd-mixer", role: "img" }), clip = `${uid}m${e.refs[0]}`;
+    const VALVE = "M-9,-7L9,7V-7L-9,7z", UP = "M-7,-9L7,9H-7L7,-9z";
+    const tanks = e.refs.map((_, k) => ({ shell: svg("path", { class: "steel" }), store: svg("path", { class: `fluid i${k % 4}` }), pipe: svg("path", { class: "pipe" }),
+      flow: svg("path", { class: `flow i${k % 4}` }), valve: svg("path", { d: UP, class: "valve" }), name: svg("text", { class: "dim", "text-anchor": "middle", y: 14 }, labels[k]) }));
+    const outPipe = svg("path", { class: "pipe" }), outFlow = svg("path", { class: "flow product" }), outValve = svg("path", { d: VALVE, class: "valve" });
+    const outText = svg("text", { class: "dim" }, "To filling"), arrow = svg("path", { class: "tip" });
+    const legs = svg("path", { class: "leg" }), jacket = svg("path", { class: "jacket" }), shell = svg("path", { class: "tank" }), inside = svg("path");
+    const liquid = svg("path", { class: "fluid product" });
+    const shaft = svg("path", { class: "shaft" }), wings = [0, 1].map(() => svg("path", { class: "wing" })), motor = svg("g", {},
+      svg("rect", { x: -17, y: 138, width: 34, height: 22, rx: 3, class: "steel" }), svg("path", { d: "M-9,142v14M-3,142v14M3,142v14M9,142v14", class: "spoke" }), svg("rect", { x: -9, y: 160, width: 18, height: 9, class: "steel" }));
+    const outline = svg("path", { class: "outline" });
+    const facts = [["Level", level, u], ["Temperature", temperature, "°C"], ["Agitator", agitator, "rpm"]].filter(f => f[1] !== undefined)
+      .map(([title, ref, unit], k) => ({ title: svg("text", { class: "dim", y: VESSEL + 18 + k * 46 }, title), value: svg("text", { class: "pos", y: VESSEL + 38 + k * 46 }), ref, unit }));
+    const jacketText = svg("text", { class: "name", y: VESSEL + 18 + facts.length * 46 });
+    pic.append(svg("clipPath", { id: clip }, inside), legs, ...tanks.flatMap(t => [t.shell, t.store, t.pipe, t.flow]), outPipe, outFlow, jacket, shell,
+      svg("g", { "clip-path": `url(#${clip})` }, liquid), shaft, ...wings, outline, motor, ...tanks.flatMap(t => [t.valve, t.name]), outValve, outText, arrow,
+      ...facts.flatMap(f => [f.title, f.value]), jacketText);
+    let W = 0, cx = 0, half = 0, turn = 0, before = null;
+    const place = () => {
+      const w = pic.clientWidth;
+      if (!w || w === W) return;
+      W = w;
+      const wide = Math.min(W, 620), pitch = wide / n, tw = Math.min(76, pitch - 10), left = (W - wide) / 2;
+      half = W < 420 ? 82 : 100;
+      cx = left + (W < 420 ? half + 12 : wide * 0.42);
+      const inlet = cx - half * 0.55;
+      tanks.forEach((t, k) => {
+        const x = left + pitch * (k + 0.5), a = x - tw / 2, b = x + tw / 2, foot = TOP + TANK;
+        t.shell.setAttribute("d", `M${a},${TOP + 5}q0,-5 5,-5H${b - 5}q5,0 5,5V${foot - 14}L${x + 5},${foot}H${x - 5}L${a},${foot - 14}z`);
+        t.store.setAttribute("d", `M${a + 3},${TOP + 20}H${b - 3}V${foot - 15}L${x + 4},${foot - 2}H${x - 4}L${a + 3},${foot - 15}z`);
+        const way = `M${x},${foot}V${HEADER}H${inlet}V${VESSEL}`;
+        set(t.pipe, { d: way });
+        set(t.flow, { d: way });
+        t.x = x;
+        t.valve.setAttribute("transform", `translate(${x},${foot + 17})`);
+        t.name.setAttribute("x", x);
+      });
+      const round = (r, low) => `M${cx - r},${VESSEL + 14}Q${cx - r},${VESSEL} ${cx - r + 14},${VESSEL}H${cx + r - 14}Q${cx + r},${VESSEL} ${cx + r},${VESSEL + 14}V${WALL}Q${cx + r * 0.8},${low} ${cx},${low}Q${cx - r * 0.8},${low} ${cx - r},${WALL}z`;
+      for (const p of [shell, inside, outline]) p.setAttribute("d", round(half, BOTTOM));
+      jacket.setAttribute("d", `M${cx - half - 8},${VESSEL + 44}V${WALL + 2}Q${cx - half * 0.8},${BOTTOM + 9} ${cx},${BOTTOM + 9}Q${cx + half * 0.8},${BOTTOM + 9} ${cx + half + 8},${WALL + 2}V${VESSEL + 44}z`);
+      legs.setAttribute("d", `M${cx - half + 6},${WALL + 4}V${H - 8}M${cx + half - 6},${WALL + 4}V${H - 8}M${cx - half - 4},${H - 8}h20M${cx + half - 16},${H - 8}h20`);
+      const out = Math.min(W - 14, cx + half + 118), way = `M${cx},${BOTTOM}V${H - 34}H${out - 8}`;
+      set(outPipe, { d: way });
+      set(outFlow, { d: way });
+      outValve.setAttribute("transform", `translate(${cx + 34},${H - 34})`);
+      set(outText, { x: cx + half + 16, y: H - 48 });
+      arrow.setAttribute("d", `M${out - 10},${H - 42}L${out + 4},${H - 34}L${out - 10},${H - 26}z`);
+      shaft.setAttribute("d", `M${cx},${VESSEL - 3}V${BOTTOM - 22}`);
+      motor.setAttribute("transform", `translate(${cx},0)`);
+      for (const t of [...facts.flatMap(f => [f.title, f.value]), jacketText]) t.setAttribute("x", cx + half + 20);
+      kick();
+    };
+    const seen = new ResizeObserver(place);
+    seen.observe(pic);
+    observers.push(seen);
+    const is = ref => ref !== undefined && !!val(ref);
+    frames.push((at, t) => {
+      if (!W) return;
+      const dt = before === null ? 0 : clamp(t - before, 0, 200) / 1000;
+      before = t;
+      const amount = at(level) ?? 0, part = clamp(amount / max, 0, 1), y = BOTTOM - part * (BOTTOM - VESSEL - 12), rpm = agitator === undefined ? 0 : at(agitator) ?? 0;
+      const drip = (-t / 18 % 20).toFixed(1);
+      tanks.forEach((x, k) => {
+        const open = is(e.refs[k]);
+        x.valve.classList.toggle("open", open);
+        x.flow.style.display = open ? "" : "none";
+        x.flow.setAttribute("stroke-dashoffset", drip);
+      });
+      const empties = is(drain) && amount > 0;
+      outValve.classList.toggle("open", is(drain));
+      outValve.style.display = outPipe.style.display = outText.style.display = arrow.style.display = drain === undefined ? "none" : "";
+      outFlow.style.display = empties ? "" : "none";
+      outFlow.setAttribute("stroke-dashoffset", drip);
+      turn = (turn + clamp(rpm, -180, 180) * dt * 6) % 360;
+      // Waves on the surface, as high as the agitator is fast
+      const wave = Math.min(5, Math.abs(rpm) / 22), steps = 12;
+      let d = `M${cx - half},${y.toFixed(1)}`;
+      for (let k = 1; k <= steps; k++) d += `L${(cx - half + 2 * half * k / steps).toFixed(1)},${(y - 1 + wave * Math.sin(k * 1.4 + t / 140)).toFixed(1)}`;
+      liquid.setAttribute("d", `${d}V${BOTTOM}H${cx - half}z`);
+      liquid.style.display = part > 0.004 ? "" : "none";
+      shaft.style.display = motor.style.display = agitator === undefined ? "none" : "";
+      wings.forEach((g, k) => {
+        const reach = Math.cos((turn + k * 90) * Math.PI / 180) * half * 0.62, h = BOTTOM - 28 - k * 46;
+        g.style.display = shaft.style.display;
+        g.setAttribute("d", `M${cx - reach},${h - 6}L${cx + reach},${h + 6}V${h - 6}L${cx - reach},${h + 6}z`);
+      });
+      const hot = is(heater), cold = is(cooler);
+      jacket.style.display = heater === undefined && cooler === undefined ? "none" : "";
+      jacket.setAttribute("class", "jacket" + (hot ? " hot" : cold ? " cold" : ""));
+      setText(jacketText, hot ? "Heating" : cold ? "Cooling" : "");
+      facts.forEach(f => setText(f.value, `${fixed(at(f.ref) ?? 0, f.unit === "rpm" ? 0 : 1)} ${f.unit}`));
+      const open = labels.filter((_, k) => is(e.refs[k])), text = `${e.text || "Mixing vessel"}: ${fixed(amount, 0)} ${u}` + (open.length ? `, ${open.join(", ")} flows in` : "") + (hot ? ", heating" : cold ? ", cooling" : "") + (empties ? ", emptying" : "");
+      if (dt === 0 || t % 1000 < 60) pic.setAttribute("aria-label", text);
+    });
+    return el("figure", {}, ...(e.text ? [el("figcaption", { textContent: e.text })] : []), pic);
+  }
 
   // -- one or more linear axes on a common scale --
   function axes(e) {
@@ -663,7 +860,7 @@ function render({ model, el: root }) {
     if (g.title) card.append(el("h4", { textContent: g.title }));
     const kinds = g.elements.map(i => data.elements[i].kind);
     if (kinds.some(k => ["AXES", "TREND", "CONVEYOR", "PICKPLACE"].includes(k))) card.classList.add("full");
-    else if (kinds.includes("STATES")) card.classList.add("half");
+    else if (kinds.some(k => ["STATES", "MIXER"].includes(k)) || g.elements.some(i => data.elements[i].options.edit !== undefined)) card.classList.add("half");
     let buttons = null;                                  // neighbouring buttons share a row
     for (const i of g.elements) {
       const e = data.elements[i], node = build[e.kind](e, i);
@@ -742,6 +939,8 @@ function render({ model, el: root }) {
       status();
       updates.forEach(f => f());
       kick();
+    } else if (msg.type === "recipes" || msg.type === "edited") {
+      listeners.get(msg.element)?.(msg);
     } else if (msg.type === "written") {
       if (msg.view === view && pending.get(msg.element) === msg.id) pending.delete(msg.element);
     } else if (msg.type === "error") {

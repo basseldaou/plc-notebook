@@ -86,7 +86,7 @@ class Client:
             except (OSError, ValueError) as e:
                 self._drop()
                 # Only repeat requests that change nothing: a lost STEP must not run twice.
-                if fresh or op not in ("list", "snapshot", "read", "values", "trace", "download"):
+                if fresh or op not in ("list", "snapshot", "read", "values", "compare", "setpoints", "trace", "download"):
                     raise RuntimeFault(f"Lost the connection to the PLC runtime ({e})") from None
                 self._connect()
                 try:

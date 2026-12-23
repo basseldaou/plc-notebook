@@ -22,6 +22,13 @@
         "Alt L"
       ],
       "selector": ".plc-notebook-panel"
+    },
+    {
+      "command": "plc-notebook:open-recipe-menu",
+      "keys": [
+        "Alt R"
+      ],
+      "selector": ".plc-notebook-panel"
     }
   ],
   "type": "object",

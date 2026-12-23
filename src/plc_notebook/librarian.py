@@ -11,6 +11,9 @@ from .engine import STError, lex
 from .engine.library import BUILTINS, PRIM_ALL, PRIM_INT, STD_FBS
 from .engine.parser import ACCESS, RESERVED, VAR_SECTIONS
 from .project import CellError, split_cell
+from .recipe_book import FOLDER as RECIPE_FOLDER, RecipeBook
+from .recipes import recipe_text
+from .runtime import RuntimeFault
 
 VALUES = {"BOOL": "FALSE", "TIME": "T#1s", "LTIME": "T#1s", "REAL": "0.0", "LREAL": "0.0", "STRING": "''"}
 PIN_VALUES = {"Velocity": "100.0", "Distance": "100.0", "VelFactor": "1.0", "RatioNumerator": "1", "RatioDenominator": "1",
@@ -303,8 +306,10 @@ def instance_name(block, used):
 
 
 class Librarian:
-    def __init__(self, folder):
+    def __init__(self, folder, recipes=None, plc=None):
         self.user = UserLibrary(folder)
+        self.recipes = recipes or RecipeBook(self.user.folder.with_name(RECIPE_FOLDER))
+        self.plc = plc                               # function(op, **args): asks the PLC of the notebook
 
     def handle(self, request):
         """-> dict(ok, result or error)"""
@@ -315,7 +320,7 @@ class Librarian:
             return dict(ok=True, result=action(request))
         except STError as e:
             return dict(ok=False, error=f"Line {e.line}: {e.msg}")
-        except CellError as e:
+        except (CellError, RuntimeFault) as e:
             return dict(ok=False, error=str(e))
         except OSError as e:
             return dict(ok=False, error=f"The library folder cannot be changed: {e}")
@@ -324,7 +329,8 @@ class Librarian:
 
     def do_list(self, _):
         return dict(catalog(), statements=[dict(id=i, label=label) for i, (label, _) in STATEMENTS.items()], user=[self.user.describe(n) for n in self.user.names()],
-                    folder=str(self.user.folder.resolve()))
+                    folder=str(self.user.folder.resolve()),
+                    recipes=[self.recipes.describe(n) for n in self.recipes.names()])
 
     def do_describe(self, r):
         return self.user.describe(r["name"], r["version"])
@@ -348,6 +354,89 @@ class Librarian:
     def do_delete(self, r):
         self.user.delete(r["name"])
         return dict(message=f"{r['name']} is deleted")
+
+    # -- recipes -------------------------------------------------------------------
+    def _values(self, name, version):
+        """-> (Recipe, answer of the PLC: rows of [present value, same, problem])"""
+        recipe, _ = self.recipes.load(name, version)
+        return recipe, self.plc("compare", items=recipe.writes())
+
+    @staticmethod
+    def _said(saved):
+        return ". ".join(f"Saved {n} V{v}" if new else f"{n} V{v} is unchanged" for n, v, new in saved)
+
+    def do_recipe_describe(self, r):
+        """against: None, "plc" or a version"""
+        name, version, against = r["name"], r["version"], r.get("against")
+        info = self.recipes.describe(name, version)
+        if against is None or info.get("error"):
+            return info
+        if against != "plc":
+            return dict(info, against=f"V{against}", rows=self.recipes.compare(name, version, int(against)))
+        recipe, answer = self._values(name, version)
+        return dict(info, against=f"PLC {answer['info']['name']}",
+                    rows=[dict(name=i.path, value=i.value, other=None if problem else now, same=same, problem=problem)
+                          for i, (now, same, problem) in zip(recipe.items, answer["rows"])])
+
+    def do_recipe_load(self, r):
+        recipe, version = self.recipes.load(r["name"], r["version"])
+        try:
+            self.plc("write", items=recipe.writes())
+        except RuntimeFault as e:
+            raise CellError(f"{recipe.name} V{version} is not loaded, and no value was changed:\n{e}") from None
+        plc = self.plc("read", paths=[])["name"]
+        return dict(part="recipes", name=recipe.name, version=version,
+                    message=f"Loaded {recipe.name} V{version} into PLC {plc}: {len(recipe.items)} values")
+
+    def do_recipe_save(self, r):
+        cell = r["cells"][r["active"]]
+        if not cell["code"]:
+            raise CellError("Click into the cell that contains the RECIPE")
+        saved = self.recipes.save(cell["source"])
+        return dict(part="recipes", name=saved[-1][0], message=self._said(saved))
+
+    def do_recipe_read(self, r):
+        """The present values of the PLC, as a new version or as a new recipe"""
+        recipe, answer = self._values(r["name"], r["version"])
+        wrong = [problem for _, _, problem in answer["rows"] if problem]
+        if wrong:
+            raise CellError("Nothing is saved. PLC {} does not have all values:\n{}".format(answer["info"]["name"], "\n".join(wrong)))
+        values = {i.path.upper(): now for i, (now, same, _) in zip(recipe.items, answer["rows"]) if not same}
+        saved = self.recipes.keep_values(r["name"], r["version"], r["new"], values)
+        return dict(part="recipes", name=saved[0], message=self._said([saved]) + f" with the values of PLC {answer['info']['name']}")
+
+    def do_recipe_restore(self, r):
+        saved = self.recipes.restore(r["name"], r["version"])
+        return dict(part="recipes", name=saved[0], message=self._said([saved]) + (f". It has the values of V{r['version']}" if saved[2] else ""))
+
+    def do_recipe_copy(self, r):
+        self.recipes.copy(r["name"], r["version"], r["new"])
+        return dict(part="recipes", name=r["new"], message=f"{r['new']} V1 is a copy of {r['name']} V{r['version']}")
+
+    def do_recipe_rename(self, r):
+        self.recipes.rename(r["name"], r["new"])
+        return dict(part="recipes", name=r["new"], message=f"{r['name']} is now {r['new']}. Notebooks that use it need the new name")
+
+    def do_recipe_delete(self, r):
+        self.recipes.delete(r["name"])
+        return dict(part="recipes", message=f"{r['name']} is deleted")
+
+    def do_recipe_edit(self, r):
+        info = self.recipes.describe(r["name"], r["version"])
+        at = min(r["active"] + 1, len(r["cells"]))
+        return self._reply({}, [dict(at=at, source=info["source"])], ("new", 0),
+                           f"{info['name']} V{info['version']} is in a new cell. Change it, run it, then save it")
+
+    def do_recipe_new(self, r):
+        """A cell with all settings of the PLC"""
+        self.recipes.check_new_name(r["new"])
+        answer = self.plc("setpoints")
+        if not answer["rows"]:
+            raise CellError(f"PLC {answer['info']['name']} has no settings: its program gives a value to every variable. "
+                            "Declare a variable that the program only reads, for example Volume : REAL := 500.0;")
+        at = min(r["active"] + 1, len(r["cells"]))
+        return self._reply({}, [dict(at=at, source=recipe_text(r["new"], answer["rows"]))], ("new", 0),
+                           f"{r['new']} has all settings of PLC {answer['info']['name']}. Delete the lines you do not need, then save it")
 
     # -- into the notebook ---------------------------------------------------------
     @staticmethod

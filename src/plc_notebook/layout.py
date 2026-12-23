@@ -1,4 +1,5 @@
 """The DASHBOARD language: which elements an operator interface has, and how a cell describes them."""
+import re
 from dataclasses import dataclass, field
 
 from .engine import STError
@@ -32,12 +33,17 @@ KINDS = {
                   {"SPEED": "signal", "MAX": "number", "UNIT": "text"}, "motor"),
     "CONVEYOR": Kind("CONVEYOR 'Line' : Motor (POSITION := Bottle, COUNT := Bottles, MAX := 6);",
                      {"POSITION": "signal", "COUNT": "signal", "MAX": "number"}, "BOOL"),
+    "RECIPES": Kind("RECIPES 'Product' : Shampoo_500ml, Soap_250ml V2 (ENABLE := Stopped, EDIT := EditMode);", {**_COMMON, "EDIT": "variable"}, "recipe", 12),
+    "MIXER": Kind("MIXER 'Plant' : WaterValve, SoapValve (LEVEL := Level, MAX := 1000, UNIT := 'kg', LABELS := 'Water, Soap', "
+                  "AGITATOR := Speed, TEMPERATURE := Temp, HEATER := Heating, COOLER := Cooling, DRAIN := Drain);",
+                  {"LEVEL": "signal", "MAX": "number", "UNIT": "text", "LABELS": "text", "AGITATOR": "signal", "TEMPERATURE": "signal",
+                   "HEATER": "variable", "COOLER": "variable", "DRAIN": "variable"}, "BOOL", 5),
     "PICKPLACE": Kind("PICKPLACE : X, Z (MIN := 0, MAX := 600, DEPTH := 120, SIZE := 40, PICK := PickX, BOXX := SlotX, "
                       "BOXZ := SlotZ, GRIPPER := Gripper, HELD := Holding, FEED := Feed, COUNT := InBox);",
                       {**_SCALE, "DEPTH": "number", "SIZE": "number", "PICK": "signal", "BOXX": "points", "BOXZ": "points",
                        "GRIPPER": "variable", "HELD": "variable", "FEED": "signal", "COUNT": "signal"}, "AXIS_REF", 2),
 }
-_REQUIRED = {"SLIDER": ("MIN", "MAX"), "AXES": ("MIN", "MAX"),
+_REQUIRED = {"SLIDER": ("MIN", "MAX"), "AXES": ("MIN", "MAX"), "MIXER": ("LEVEL", "MAX"),
              "PICKPLACE": ("MIN", "MAX", "DEPTH", "SIZE", "PICK", "BOXX", "BOXZ", "GRIPPER", "HELD", "COUNT")}
 MEMBERS = {
     "AXES": ("ActualPosition", "State", "SoftLimitEnable", "SoftLimitNegative", "SoftLimitPositive"),
@@ -164,11 +170,18 @@ def _element(r):
     kind = KINDS[word.u]
     e = {"kind": word.u, "line": word.line, "text": r.text(), "options": {}}
     r.expect(":", f" and a variable, for example {kind.example}")
-    e["names"] = [r.variable()]
-    while r.take(","):
+    e["names"], e["versions"] = [], []
+    while True:
         e["names"].append(r.variable())
+        version = kind.needs == "recipe" and re.fullmatch(r"V([1-9]\d{0,5})", r.t.u)
+        e["versions"].append(int(version[1]) if version else None)
+        if version:
+            r.next()
+        if not r.take(","):
+            break
     if len(e["names"]) > kind.most:
-        r.fail(f"{word.u} takes {'one variable' if kind.most == 1 else f'at most {kind.most} variables'}", word)
+        what = "recipe" if kind.needs == "recipe" else "variable"
+        r.fail(f"{word.u} takes {f'one {what}' if kind.most == 1 else f'at most {kind.most} {what}s'}", word)
     if r.take("("):
         while True:
             name = r.next()
@@ -186,8 +199,15 @@ def _element(r):
             r.fail(f"{word.u} needs {name}, for example {kind.example}", word)
     if "min" in o and "max" in o and o["min"] >= o["max"]:
         r.fail("MIN must be smaller than MAX", word)
-    if word.u in ("MOTOR", "CONVEYOR") and o.get("max", 1) <= 0:
+    if word.u in ("MOTOR", "CONVEYOR", "MIXER") and o.get("max", 1) <= 0:
         r.fail("MAX must be greater than 0", word)
+    if word.u == "RECIPES" and "edit" in o and any(e["versions"]):
+        r.fail("With EDIT, the dashboard shows the newest version of every recipe. Leave out the version", word)
+    if word.u == "MIXER":
+        labels = [x.strip() for x in o.pop("labels", ",".join(e["names"])).split(",")]
+        if len(labels) != len(e["names"]):
+            r.fail(f"LABELS needs one text for each valve, for example {kind.example}", word)
+        o["labels"] = labels
     if word.u == "PICKPLACE":
         if len(e["names"]) != 2:
             r.fail("PICKPLACE needs two axes: the one to the side, then the one up and down", word)
@@ -201,5 +221,5 @@ def _element(r):
         r.fail("SECONDS must be greater than 0", word)
     if not 0 <= o.get("decimals", 0) <= 9 or o.get("decimals", 0) % 1:
         r.fail("DECIMALS is a whole number from 0 to 9", word)
-    e["text"] = e["text"] or ("" if word.u in ("AXES", "TREND", "CONVEYOR", "PICKPLACE") else e["names"][0])
+    e["text"] = e["text"] or ("" if word.u in ("AXES", "TREND", "CONVEYOR", "PICKPLACE", "MIXER") else "Recipe" if word.u == "RECIPES" else e["names"][0])
     return e

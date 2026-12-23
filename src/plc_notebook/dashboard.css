@@ -63,6 +63,24 @@
 .plcd-lamp.green { --c: var(--plcd-green); } .plcd-lamp.red { --c: var(--plcd-red); } .plcd-lamp.yellow { --c: var(--plcd-yellow); }
 .plcd-lamp.blue { --c: var(--plcd-now); } .plcd-lamp.gray { --c: var(--plcd-dim); }
 
+.plcd-recipe select { font: inherit; color: inherit; background: var(--plcd-field); border: 1px solid var(--plcd-dim); border-radius: 3px; height: 34px;
+  padding: 0 6px; min-width: 0; max-width: 100%; }
+.plcd-recipe .plcd-row { flex-wrap: wrap; } .plcd-recipe .plcd-row .l { flex: 1 0 auto; } .plcd-recipe .plcd-button { min-height: 34px; padding: 3px 16px; }
+.plcd-recipe-state { min-height: 20px; margin: 6px 0; color: var(--plcd-dim); } .plcd-recipe-state.on { color: var(--plcd-green); font-weight: 600; }
+.plcd.dark .plcd-recipe-state.on { color: #5cc777; }
+.plcd-recipe table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.plcd-recipe th { font-weight: 600; color: var(--plcd-dim); } .plcd-recipe th, .plcd-recipe td { text-align: left; padding: 4px 8px 4px 0; vertical-align: top;
+  border: 0; border-top: 1px solid var(--plcd-line); background: none; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; white-space: normal; }
+.plcd-recipe thead th { border-top: 0; } .plcd-recipe small { display: block; color: var(--plcd-dim); } .plcd-recipe tr { background: none !important; }
+.plcd-recipe .other td:last-child { color: var(--plcd-2); font-weight: 600; }
+.plcd:not(.dark) .plcd-recipe .other td:last-child { color: #b34a10; }
+
+.plcd [hidden] { display: none !important; }
+.plcd-recipe input { height: 30px; box-sizing: border-box; width: 100%; padding: 0 8px; background: var(--plcd-field); border: 1px solid var(--plcd-dim); border-radius: 3px; }
+.plcd-recipe .plcd-row { padding: 2px 0; } .plcd-recipe .plcd-row input[type=text] { width: 190px; height: 34px; text-align: left; }
+.plcd-recipe td input { max-width: 150px; margin: -2px 0; }
+.plcd-recipe-problem { color: #fff; background: var(--plcd-red); border-radius: 4px; padding: 5px 10px; margin: 4px 0; white-space: pre-wrap; } .plcd-recipe-problem:empty { display: none; }
+
 .plcd figure { margin: 0 0 6px; }
 .plcd figcaption { margin-bottom: 4px; }
 .plcd svg { display: block; width: 100%; overflow: visible; font: 13px var(--jp-ui-font-family, system-ui, sans-serif); }
@@ -130,3 +148,13 @@
 .plcd svg .eye.sees { fill: var(--plcd-yellow); }
 .plcd-gantry .car rect { fill: var(--plcd-2); }
 .plcd svg.plcd-gantry .car .wheel { fill: #fff; }
+.plcd-mixer { --i0: var(--plcd-1); --i1: var(--plcd-4); --i2: var(--plcd-2); --i3: #d2559a; --product: var(--plcd-3); }
+.plcd svg .fluid { fill: var(--f); opacity: .72; } .plcd svg .flow { stroke: var(--f); }
+.plcd svg .i0 { --f: var(--i0); } .plcd svg .i1 { --f: var(--i1); } .plcd svg .i2 { --f: var(--i2); } .plcd svg .i3 { --f: var(--i3); } .plcd svg .product { --f: var(--product); }
+.plcd svg .pipe { fill: none; stroke: var(--plcd-dim); stroke-width: 7; stroke-linejoin: round; }
+.plcd svg .flow { fill: none; stroke-width: 5; stroke-dasharray: 13 7; stroke-linejoin: round; }
+.plcd svg .valve { fill: var(--plcd-card); stroke: var(--plcd-text); stroke-width: 1.8; stroke-linejoin: round; } .plcd svg .valve.open { fill: var(--plcd-green); }
+.plcd svg .tank { fill: var(--plcd-card); } .plcd svg .outline { fill: none; stroke: var(--plcd-text); stroke-width: 2.4; }
+.plcd svg .jacket { fill: var(--plcd-key); stroke: var(--plcd-dim); stroke-width: 1.3; }
+.plcd svg .jacket.hot { fill: #e4572e; } .plcd svg .jacket.cold { fill: #4aa8e0; }
+.plcd svg .shaft { stroke: var(--plcd-text); stroke-width: 4; } .plcd svg .wing { fill: var(--plcd-text); stroke: var(--plcd-text); stroke-width: 2; stroke-linejoin: round; }

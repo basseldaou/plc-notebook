@@ -252,6 +252,10 @@
   const INSERT_BLOCK = "plc-notebook:insert-block";
   const STATEMENT_MENU = "plc-notebook:open-statement-menu";
   const INSERT_STATEMENT = "plc-notebook:insert-statement";
+  const RECIPE_MENU = "plc-notebook:open-recipe-menu";
+  const LOAD_RECIPE = "plc-notebook:load-recipe";
+  const NEW_RECIPE = "plc-notebook:new-recipe";
+  const SAVE_RECIPE = "plc-notebook:save-recipe";
   const ICON = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="16"><g class="jp-icon3" fill="#616161">' +
     '<path d="M4 3h4v18H4zM9.5 3h4v18h-4zM15 4.3l3.8-1 4.2 17.4-3.8 1z"/></g></svg>';
   const STYLE = `
@@ -279,6 +283,10 @@
 .plc-library td { padding:2px 8px 2px 0; vertical-align:top; overflow-wrap:break-word; }
 .plc-library td:first-child, .plc-library pre { font-family:var(--jp-code-font-family); }
 .plc-library td small { display:block; color:var(--jp-ui-font-color2); }
+.plc-library .plc-lib-recipe td { font-family:var(--jp-code-font-family); }
+.plc-library .plc-lib-recipe td small { font-family:var(--jp-ui-font-family); }
+.plc-library th { text-align:left; padding:2px 8px 2px 0; }
+.plc-library .plc-other td { font-weight:600; background:var(--jp-warn-color3, var(--jp-layout-color2)); }
 .plc-library pre { margin:0 0 8px; padding:8px; overflow:auto; max-height:260px; background:var(--jp-layout-color2);
   font-size:var(--jp-code-font-size); line-height:1.4; }
 .plc-library .plc-lib-buttons { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:8px; align-items:center; }
@@ -323,11 +331,12 @@
       });
     }
 
-    close() {
+    /** restarted: by the user, so it will be back soon */
+    close(restarted = false) {
       const waiting = [...this.waiting.values()];
       this.waiting.clear();
       this.comm = null;
-      waiting.forEach(w => w.reject(new Error("The kernel does not answer. Restart it, then refresh the library")));
+      waiting.forEach(w => w.reject(Object.assign(new Error("The kernel does not answer. Restart it, then refresh the library"), { restarted })));
     }
   }
 
@@ -335,8 +344,9 @@
     const [{ Widget }, { Dialog, showDialog, InputDialog, Notification }, { LabIcon, MenuSvg }] = await Promise.all([
       use("@lumino/widgets"), use("@jupyterlab/apputils"), use("@jupyterlab/ui-components")]);
     const channels = new WeakMap();
-    const PARTS = [["standard", "Standard"], ["plcopen", "PLCopen"], ["user", "My blocks"]];
+    const PARTS = [["standard", "Standard"], ["plcopen", "PLCopen"], ["user", "My blocks"], ["recipes", "Recipes"]];
     const closed = new Set();
+    let against = null;                              // what recipes are compared with: null, "plc" or a version
     let data = null, open = null, query = "", loads = 0, busy = false;   // open: {part, name, info}
 
     document.head.append(el("style", { textContent: STYLE }));
@@ -373,7 +383,7 @@
       if (!c) {
         c = new Channel(kernel);
         channels.set(kernel, c);
-        kernel.statusChanged.connect((_, s) => { if (["restarting", "autorestarting", "dead"].includes(s)) c.close(); });
+        kernel.statusChanged.connect((_, s) => { if (["restarting", "autorestarting", "dead"].includes(s)) c.close(s === "restarting"); });
       }
       return c.ask(op, args);
     }
@@ -423,8 +433,9 @@
             throw new Error("The notebook has changed in the meantime. Please try again");
           await change(panel, r);
         } else {
-          if (r.name) open = { part: "user", name: r.name };
-          closed.delete("user");
+          const part = r.part ?? "user";
+          if (r.name) open = { part, name: r.name, version: r.version };
+          closed.delete(part);
           await load();
         }
         say(r.message);
@@ -442,14 +453,19 @@
         const d = await ask(panel, "list");
         if (mine !== loads) return;
         data = d;
-        if (open?.part === "user") {
-          const info = d.user.find(b => b.name.toUpperCase() === open.name.toUpperCase());
-          open = info ? { part: "user", name: info.name, info } : null;
+        if (open && ["user", "recipes"].includes(open.part)) {
+          const { part, version } = open, info = d[part].find(b => b.name.toUpperCase() === open.name.toUpperCase());
+          open = info ? { part, name: info.name, info } : null;
+          if (part === "recipes" && info && !info.error) {
+            open.info = await ask(panel, "recipe_describe", { name: info.name, version: version ?? info.version, against }).catch(() => info);
+            if (mine !== loads) return;
+          }
         }
       } catch (e) {
         if (mine !== loads) return;
         data = null;
-        say(e.message, true);
+        if (e.restarted) setTimeout(() => { if (mine === loads) load(); }, 1500);
+        else say(e.message, true);
       }
       draw();
     }
@@ -462,9 +478,72 @@
         el("tr", {}, el("td", { textContent: p.name }), el("td", { textContent: p.type }, p.text ? el("small", { textContent: p.text }) : null))));
     }
 
-    async function newName(title, value) {
-      const r = await InputDialog.getText({ title, text: value, label: "Name", okLabel: "OK" });
+    async function newName(title, value, label = "Name") {
+      const r = await InputDialog.getText({ title, text: value, label, okLabel: "OK" });
       return r.button.accept ? (r.value ?? "").trim() : null;
+    }
+
+    /** A recipe: its values, compared with the PLC or another version, and everything that can be done with it. */
+    function recipeDetail(b) {
+      const box = el("div", { className: "plc-lib-detail" }), name = b.name;
+      const show = async version => {
+        const panel = panelNow();
+        if (!panel) return;
+        try {
+          const info = await ask(panel, "recipe_describe", { name, version, against });
+          if (open?.name === name) { open.info = info; open.version = version; draw(); }
+        } catch (e) { against = null; say(e.message, true); draw(); }
+      };
+      const choose = (label, value, options, change) => {
+        const s = el("select", { onchange: async () => { await change(s.value); body.querySelector(`.plc-lib-detail select[aria-label="${label}"]`)?.focus(); } },
+          ...options.map(([v, t]) => el("option", { value: v, textContent: t, selected: String(v) === String(value) })));
+        s.setAttribute("aria-label", label);
+        return s;
+      };
+      const newest = b.versions[0]?.version;
+      box.append(el("div", { className: "plc-lib-buttons" }, choose("Version", b.version, b.versions.map(v => [v.version, `V${v.version}   ${v.date}`]),
+        v => { if (String(against) === v) against = null; return show(Number(v)); })));
+      if (b.error) box.append(el("p", { textContent: b.error }));
+      if (b.description) box.append(el("p", { textContent: b.description }));
+      if (!b.error) {
+        box.append(el("div", { className: "plc-lib-buttons" }, "Compare with", choose("Compare with", against ?? "",
+          [["", "nothing"], ["plc", "the PLC now"], ...b.versions.filter(v => v.version !== b.version).map(v => [v.version, `V${v.version}`])],
+          v => { against = v === "plc" ? v : v ? Number(v) : null; return show(b.version); })));
+        const rows = b.rows ?? b.items.map(i => ({ ...i, same: true })), text = Object.fromEntries(b.items.map(i => [i.name, i.text]));
+        const other = rows.filter(r => !r.same).length;
+        const head = b.rows ? el("tr", {}, ...["Variable", `V${b.version}`, b.against].map(t => el("th", { textContent: t }))) : null;
+        box.append(el("table", { className: "plc-lib-recipe" }, head, ...rows.map(r => el("tr", { className: r.same ? "" : "plc-other" },
+          el("td", {}, r.name, text[r.name] ? el("small", { textContent: text[r.name] }) : null), el("td", { textContent: r.value ?? "–" }),
+          b.rows ? el("td", { textContent: (r.same ? "" : "≠ ") + (r.other ?? "–") }, r.problem ? el("small", { textContent: r.problem }) : null) : null))));
+        if (b.rows) box.append(el("p", { textContent: other ? `${other} of ${rows.length} values are different` : "All values are the same" }));
+      }
+      const args = { name, version: b.version }, row = el("div", { className: "plc-lib-buttons" });
+      if (!b.error) row.append(button("Load into PLC", () => act("recipe_load", args), true),
+        button("Read from PLC…", async () => {
+          const n = await newName("Save the present values of the PLC", name, "Recipe. The same name adds a version");
+          if (n != null) act("recipe_read", { ...args, new: n });
+        }));
+      row.append(button("Edit", () => act("recipe_edit", args, true)));
+      if (!b.error) {
+        if (b.version !== newest) row.append(button(`Restore V${b.version}`, () => act("recipe_restore", args)));
+        row.append(button("Copy…", async () => { const n = await newName(`Copy ${name} V${b.version}`, name + "_2"); if (n != null) act("recipe_copy", { ...args, new: n }); }),
+          button("Rename…", async () => { const n = await newName(`Rename ${name}`, name); if (n != null && n !== name) act("recipe_rename", { ...args, new: n }); }));
+      }
+      row.append(button("Delete…", () => confirmDelete(name, b.versions.length, "your recipes", "Notebooks and dashboards that use it will show an error.", "recipe_delete", args)));
+      box.append(row);
+      return box;
+    }
+
+    async function confirmDelete(name, count, place, note, op, args) {
+      const r = await showDialog({ title: `Delete ${name}?`,
+        body: `This deletes ${count === 1 ? "its only version" : `all ${count} versions`} from ${place} and cannot be undone. ${note}`,
+        buttons: [Dialog.cancelButton(), Dialog.warnButton({ label: "Delete" })], defaultButton: 0 });
+      if (r.button.accept) act(op, args);
+    }
+
+    async function newRecipe() {
+      const n = await newName("New recipe with the settings of the PLC", "Recipe_1");
+      if (n != null) act("recipe_new", { new: n }, true);
     }
 
     function detail(part, b) {
@@ -498,13 +577,7 @@
         row.append(button("Edit", () => act("edit", args, true)),
           button("Copy…", async () => { const n = await newName(`Copy ${name} V${b.version}`, name + "_2"); if (n != null) act("copy", { ...args, new: n }); }),
           button("Rename…", async () => { const n = await newName(`Rename ${name}`, name); if (n != null && n !== name) act("rename", { ...args, new: n }); }),
-          button("Delete…", async () => {
-            const count = b.versions.length;
-            const r = await showDialog({ title: `Delete ${name}?`,
-              body: `This deletes ${count === 1 ? "its only version" : `all ${count} versions`} from the library and cannot be undone. Notebooks that use it will no longer build.`,
-              buttons: [Dialog.cancelButton(), Dialog.warnButton({ label: "Delete" })], defaultButton: 0 });
-            if (r.button.accept) act("delete", args);
-          }));
+          button("Delete…", () => confirmDelete(name, b.versions.length, "the library", "Notebooks that use it will no longer build.", "delete", args)));
       }
       box.append(row);
       const code = b.example ?? b.source;
@@ -539,15 +612,18 @@
         let group = null;
         for (const b of list) {
           if (b.group && b.group !== group) nodes.push(el("h3", { textContent: group = b.group }));
-          const isOpen = open?.part === part && open.name === b.name;
+          const own = part === "user" || part === "recipes", isOpen = open?.part === part && open.name === b.name;
           const item = el("button", { type: "button", className: "plc-lib-item",
-            onclick: () => { open = isOpen ? null : { part, name: b.name, info: b }; draw(); } }, b.name,
-            part === "user" ? el("small", { textContent: b.error ? "  error" : `  V${b.version}` }) : null);
+            onclick: () => { against = null; open = isOpen ? null : { part, name: b.name, info: b }; draw(); } }, b.name,
+            own ? el("small", { textContent: b.error ? "  error" : `  V${b.version}` }) : null);
           item.dataset.key = part + "/" + b.name;
           item.setAttribute("aria-expanded", isOpen);
           nodes.push(item);
-          if (isOpen) nodes.push(detail(part, open.info ?? b));
+          if (isOpen) nodes.push(part === "recipes" ? recipeDetail(open.info ?? b) : detail(part, open.info ?? b));
         }
+        if (part === "recipes" && !q) nodes.push(el("p", { className: "plc-lib-hint", textContent: list.length ? "Folder: plc-recipes, beside this notebook"
+          : "Nothing here yet. New recipe makes a cell with the settings of the running PLC. Save recipe from cell keeps it here." }),
+          el("div", { className: "plc-lib-buttons", style: "padding:0 12px" }, button("New recipe…", newRecipe), button("Save recipe from cell", () => act("recipe_save"))));
         if (part === "user" && !q) nodes.push(el("p", { className: "plc-lib-hint", title: data.folder, textContent: list.length
           ? "Folder: plc-library, beside this notebook"
           : "Nothing here yet. Click into a cell with a FUNCTION_BLOCK, FUNCTION, INTERFACE or TYPE, then press Save block from cell." }));
@@ -637,7 +713,7 @@
       const all = [], maker = menuMaker(app, MenuSvg, LIBRARY_MENU);
       const make = (label, key) => { const m = maker.make(label, key); all.push(m); return m; };
       const menu = make("Library", -1);
-      for (const [part, title] of PARTS) {
+      for (const [part, title] of PARTS.slice(0, 3)) {
         const sub = make(title, 0), path = [maker.letter(title, 0)];
         if (part === "user") {
           // The oldest block chooses its letter first, so that a new block does not change the keys of the others.
@@ -665,6 +741,32 @@
       openAt(menu, panel, "plc-library-button", byMouse, () => { all.forEach(m => m.dispose()); load(); });
     }
 
+    // -- recipes as a menu in the notebook toolbar
+    app.commands.addCommand(LOAD_RECIPE, { label: args => args.name ? `Load ${args.name}   V${args.version}` : "Load recipe into the PLC",
+      mnemonic: args => args.key ?? -1, isEnabled: () => !!panelNow(),
+      execute: args => {
+        if (!args.name) throw new Error("Which recipe? This command needs a name");
+        return act("recipe_load", { name: args.name, version: args.version ?? null });
+      } });
+    app.commands.addCommand(NEW_RECIPE, { label: "New Recipe…", mnemonic: 0, caption: "A new recipe with the settings of the running PLC",
+      isEnabled: () => !!panelNow(), execute: newRecipe });
+    app.commands.addCommand(SAVE_RECIPE, { label: "Save Recipe from Cell", mnemonic: 0, caption: "Save the recipe of this cell in the folder plc-recipes",
+      isEnabled: () => !!panelNow(), execute: async () => { app.shell.activateById(widget.id); await act("recipe_save"); } });
+    async function openRecipeMenu(panel, byMouse = false) {
+      if (!await ready(panel)) return;
+      const maker = menuMaker(app, MenuSvg, RECIPE_MENU), menu = maker.make();
+      const list = data.recipes.filter(b => !b.error), keys = menuKeys(list.map(b => b.name), "nsm");       // n, s, m: the items below
+      list.forEach((b, i) => maker.add(menu, { command: LOAD_RECIPE, args: { name: b.name, version: b.version, key: keys[i] < 0 ? -1 : keys[i] + 5 } }));
+      if (list.length) menu.addItem({ type: "separator" });
+      maker.add(menu, { command: NEW_RECIPE });
+      maker.add(menu, { command: SAVE_RECIPE });
+      maker.add(menu, { command: SHOW_LIBRARY, args: { recipes: true } });
+      openAt(menu, panel, "plc-recipe-button", byMouse, () => load());
+    }
+    app.commands.addCommand(RECIPE_MENU, { label: "PLC Recipes…", caption: "Load, make or save a recipe",
+      isEnabled: () => !!panelNow() && app.shell.currentWidget === tracker.currentWidget,
+      execute: () => openRecipeMenu(panelNow()) });
+
     app.commands.addCommand(LIBRARY_MENU, { label: "Insert PLC Block…", caption: "Choose a block from the library",
       isEnabled: () => !!panelNow() && app.shell.currentWidget === tracker.currentWidget,
       execute: () => openLibraryMenu(panelNow()) });
@@ -686,15 +788,25 @@
       toolbarButton(app, Widget, panel, { name: "plcLibrary", after: ["plcStatement", "plcTemplate", "cellType"],
         className: "plc-library-button", text: "Library ▾", title: "Insert a block from the library", command: LIBRARY_MENU,
         open: openLibraryMenu });
+      toolbarButton(app, Widget, panel, { name: "plcRecipe", after: ["plcLibrary", "plcStatement", "plcTemplate", "cellType"],
+        className: "plc-recipe-button", text: "Recipe ▾", title: "Load, make or save a recipe", command: RECIPE_MENU, open: openRecipeMenu });
     };
     tracker.forEach(addButtons);
     tracker.widgetAdded.connect((_, panel) => addButtons(panel));
 
-    app.commands.addCommand(SHOW_LIBRARY, { label: "Show Library Sidebar", mnemonic: 5, caption: "PLC Library: descriptions, examples, and your own blocks",
-      execute: () => { app.shell.activateById(widget.id); search.focus(); } });
+    app.commands.addCommand(SHOW_LIBRARY, { label: args => args.recipes ? "Manage Recipes in Sidebar" : "Show Library Sidebar", mnemonic: args => args.recipes ? 0 : 5,
+      caption: "PLC Library: descriptions, examples, your own blocks and recipes",
+      execute: args => {
+        app.shell.activateById(widget.id);
+        search.focus();
+        if (!args.recipes) return;
+        closed.delete("recipes");
+        draw();
+        body.querySelector('[data-key="recipes"]')?.scrollIntoView();
+      } });
     app.commands.addCommand(SAVE_BLOCK, { label: "Save Block from Cell", mnemonic: 1, caption: "Save the block of this cell to My blocks", isEnabled: () => !!panelNow(),
       execute: async () => { app.shell.activateById(widget.id); await act("save"); } });
-    for (const command of [STATEMENT_MENU, LIBRARY_MENU, SHOW_LIBRARY, SAVE_BLOCK]) palette?.addItem({ command, category: "PLC" });
+    for (const command of [STATEMENT_MENU, LIBRARY_MENU, RECIPE_MENU, SHOW_LIBRARY, SAVE_BLOCK, NEW_RECIPE, SAVE_RECIPE]) palette?.addItem({ command, category: "PLC" });
   }
 
   // -- colours for Structured Text ---------------------------------------------------------------------------------------
@@ -704,14 +816,14 @@
     PROPERTY END_PROPERTY END_GET END_SET IMPLEMENTS EXTENDS PUBLIC PRIVATE PROTECTED INTERNAL TYPE END_TYPE STRUCT END_STRUCT
     VAR VAR_INPUT VAR_OUTPUT VAR_IN_OUT VAR_TEMP VAR_STAT VAR_GLOBAL END_VAR CONSTANT RETAIN PERSISTENT NON_RETAIN AT ARRAY OF
     IF THEN ELSIF ELSE END_IF CASE END_CASE FOR TO BY DO END_FOR WHILE END_WHILE REPEAT UNTIL END_REPEAT EXIT CONTINUE RETURN
-    AND OR XOR NOT MOD CONFIGURATION END_CONFIGURATION END_RESOURCE END_DASHBOARD END_GROUP
+    AND OR XOR NOT MOD CONFIGURATION END_CONFIGURATION END_RESOURCE END_DASHBOARD END_GROUP END_RECIPE
     BOOL BYTE WORD DWORD LWORD SINT USINT INT UINT DINT UDINT LINT ULINT REAL LREAL TIME LTIME STRING WSTRING`);
   // These are also allowed as names of variables, so their place decides.
-  const COMMANDS = wordSet("CONNECT RUN STOP STEP RESET SHOW TRACE DASHBOARD USES GET SET");
+  const COMMANDS = wordSet("CONNECT RUN STOP STEP RESET SHOW TRACE DASHBOARD USES GET SET LOAD RECIPE");
   const INSIDE = {
     CONFIGURATION: { any: wordSet("RESOURCE ON TASK WITH INTERVAL PRIORITY") },
-    DASHBOARD: { first: wordSet("GROUP BUTTON SWITCH LAMP VALUE INPUT SLIDER AXES STATES TREND MOTOR CONVEYOR PICKPLACE"),
-      option: wordSet("COLOR ENABLE UNIT DECIMALS MIN MAX SECONDS SPEED POSITION COUNT TARGET HOME POINTS DEPTH SIZE PICK BOXX BOXZ GRIPPER HELD FEED"), value: wordSet("GREEN RED YELLOW BLUE GRAY") }
+    DASHBOARD: { first: wordSet("GROUP BUTTON SWITCH LAMP VALUE INPUT SLIDER AXES STATES TREND MOTOR CONVEYOR PICKPLACE MIXER RECIPES"),
+      option: wordSet("COLOR ENABLE UNIT DECIMALS MIN MAX SECONDS SPEED POSITION COUNT TARGET HOME POINTS DEPTH SIZE PICK BOXX BOXZ GRIPPER HELD FEED EDIT LEVEL LABELS AGITATOR TEMPERATURE HEATER COOLER DRAIN"), value: wordSet("GREEN RED YELLOW BLUE GRAY") }
   };
 
   function colourOf(stream, state) {

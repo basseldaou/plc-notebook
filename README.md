@@ -4,6 +4,7 @@ plc-notebook is a virtual PLC for JupyterLab. It lets you develop, simulate and 
 IEC 61131-3 Structured Text directly in a notebook, without PLC hardware and without writing any Python.
 
 - **Programming:** function blocks, interfaces and a block library with versions
+- **Recipes:** sets of values in versions, checked and loaded in one PLC cycle
 - **Motion control:** simulated axes with function blocks based on PLCopen Motion Control
 - **Testing:** live variables, cycle-by-cycle execution and a signal viewer that records every cycle
 - **Operation:** dashboards described in the notebook itself
@@ -33,7 +34,7 @@ To remove it: `python -m plc_notebook uninstall`, then `python -m pip uninstall 
 ## What a cell can contain
 
 **Declarations:** `PROGRAM`, `FUNCTION_BLOCK`, `FUNCTION`, `INTERFACE`, `TYPE` (enumerations), `VAR_GLOBAL`, `CONFIGURATION`,
-and `USES` for blocks from [your library](#library).
+`RECIPE` for [recipes](#recipes), and `USES` for blocks from [your library](#library).
 All cells of a notebook together form one PLC project. Running a changed cell rebuilds and reloads the PLC with
 initial values, except for `VAR RETAIN` in programs and `VAR_GLOBAL RETAIN`. Running an unchanged cell leaves the PLC alone.
 
@@ -46,6 +47,7 @@ initial values, except for `VAR RETAIN` in programs and `VAR_GLOBAL RETAIN`. Run
 | `RESET;` | Initial values, then STOP. Variables in `VAR RETAIN` keep their values |
 | `STEP 10;` | Run exactly 10 cycles (in STOP) |
 | `StartBtn := TRUE;` | Write a value. Neighbouring writes take effect in the same cycle |
+| `LOAD Shampoo_500ml;` | Write all values of a [recipe](#recipes) in the same cycle, or none. With a version: `LOAD Shampoo_500ml V2;` |
 | `TRACE Motor, delay.ET;` | Open the signal viewer. Without names: the inputs and outputs |
 | `SHOW Motor, delay.ET;` | Print current values. Without names: all variables |
 
@@ -91,6 +93,8 @@ Every element has the form `ELEMENT 'Text' : Variable (options);`
 | `MOTOR` | `BOOL`, or a number as speed | A motor whose fan turns | `SPEED` (a number variable), `MAX` (speed at 100 %, normally 100), `UNIT` |
 | `CONVEYOR` | `BOOL` of the belt motor | A belt with bottles, a photo-eye and a box | `POSITION` (place of the bottle in %), `COUNT` with `MAX` (bottles in the box) |
 | `PICKPLACE` | 2 `AXIS_REF`: to the side, up and down | A gantry with gripper, a belt with parts and a box | `MIN`, `MAX` (of the first axis), `DEPTH` (second axis at the table; 0 is up), `SIZE` of a part, `PICK` (position of the belt end), `BOXX` and `BOXZ` (arrays with the places in the box), `GRIPPER`, `HELD` (`BOOL`), `COUNT` (parts in the box). All needed. `FEED` (next part on the belt in %) |
+| `RECIPES` | 1 to 12 [recipes](#recipes) instead of a variable, for example `Shampoo_500ml, Soap_250ml V2` | The operator chooses a recipe, sees what differs from the PLC, and loads it. With `EDIT` also makes and changes recipes | `ENABLE`, `EDIT` |
+| `MIXER` | 1 to 5 `BOOL`: the inlet valves | A mixing vessel with storage tanks, pipes, agitator and heating jacket | `LEVEL` with `MAX` (required), `UNIT`, `LABELS` (one text for each valve), `AGITATOR` (rpm), `TEMPERATURE`, `HEATER`, `COOLER`, `DRAIN` |
 
 - `GROUP 'Title'` ... `END_GROUP` puts elements in one box.
 - `COLOR` is `GREEN`, `RED`, `YELLOW`, `BLUE` or `GRAY`.
@@ -191,6 +195,47 @@ notebook declares a block with the same name, that one is used, so you can try a
 The blocks are plain text in the folder `plc-library` beside the notebook, for example `plc-library/FB_Valve/V1.st`. All
 notebooks in the same folder share them. To back them up or pass them on, copy the folder. The demo page has no library
 sidebar.
+
+## Recipes
+
+A recipe is a named set of values for the variables of a program, for example for one product. `notebooks/10_shampoo_plant.ipynb` shows a complete example:
+a mixing plant whose operator chooses, makes and changes recipes on the dashboard.
+
+```
+// Thick product: slow flow, and time for the foam
+RECIPE Shampoo_500ml
+  Volume := 500.0;          // ml
+  Settle := T#800ms;
+  Cap    := E_Cap.Pump;
+END_RECIPE
+```
+
+- Every line gives one variable a fixed value. Also possible: `SlotX[2]` or `drive.Limit`. Calculations are not.
+- Running the cell checks the recipe against the PLC, but does not load it.
+- **`LOAD Shampoo_500ml;`** checks all values first, then writes them between two PLC cycles. If one does not fit, none is written.
+  Without a version, a recipe in a cell of the notebook has priority, otherwise the newest saved one is used.
+- If the program itself assigns a variable, it overwrites the value of the recipe. A recipe is for variables that the program only reads.
+- `RESET` gives the variables their initial values again. To keep the values of the recipe, declare them under `VAR RETAIN`.
+- The PLC accepts a recipe at any time. Let the program say when it is allowed, and use this in the dashboard:
+  `RECIPES 'Product' : Shampoo_500ml, Soap_250ml (ENABLE := CanLoad);`. `LOAD` and the sidebar do not check it.
+- With **`EDIT := EditMode`** the operator can also make and change recipes on the dashboard, while the `BOOL` `EditMode` is TRUE. They are saved in versions
+  in the folder `plc-recipes`. The list then shows the newest saved version of every recipe, and all saved recipes with the same variables as the first one.
+
+Press **Alt+R**, or click **Recipe** in the notebook toolbar, to load a saved recipe or to make a new one. The library sidebar (books icon)
+has a part **Recipes** to manage them:
+
+| Button | Effect |
+|---|---|
+| **New recipe…** | A new cell with all settings of the running PLC: the variables that its program only reads |
+| **Save recipe from cell** | Keeps the recipe of the current cell. A changed recipe becomes a new version |
+| **Compare with** | Marks the differences to another version, or to the values in the PLC now |
+| **Load into PLC** | Loads the version you see into the PLC of this notebook |
+| **Read from PLC…** | Saves the present values. The same name adds a version, another name makes a new recipe |
+| **Restore V1** | The old values become the newest version. The versions in between stay |
+| **Edit**, **Copy…**, **Rename…**, **Delete…** | As for blocks. Delete removes all versions for good |
+
+The recipes are plain text in the folder `plc-recipes` beside the notebook, for example `plc-recipes/Shampoo_500ml/V1.st`.
+The demo page has recipes in cells and dashboards, but no sidebar. It forgets saved recipes when you reload the page.
 
 ## Interfaces, properties and methods
 

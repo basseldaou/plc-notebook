@@ -72,7 +72,10 @@ def type_text(ty, names=()):
     return STD_FBS[ty[1]]["text"] if ty[1] in STD_FBS else known.get(ty[1], ty[1])
 
 
-class UserLibrary:
+class Versions:
+    """Named texts in versions: folder/Name/V1.st, V2.st, ... A saved version is never changed."""
+    noun, place = "block", "your library"            # for messages
+
     def __init__(self, folder):
         self.folder = Path(folder)
 
@@ -103,15 +106,68 @@ class UserLibrary:
     def source(self, name, version):
         files = self.versions(name)
         if not files:
-            raise CellError(f"There is no '{name}' in your library ({self.folder})")
+            raise CellError(f"There is no '{name}' in {self.place} ({self.folder})")
         if version not in files:
-            raise CellError(f"There is no V{version} of {name} in your library. Available: "
+            raise CellError(f"There is no V{version} of {name} in {self.place}. Available: "
                             + ", ".join(f"V{v}" for v in files))
         try:
             return files[version].read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError) as e:
             raise CellError(f"Cannot read {files[version]}: {e}") from None
 
+    def spelling(self, name):
+        folder = self._folders().get(name.upper())
+        return folder.name if folder else name
+
+    def dates(self, name):
+        return [dict(version=v, date=time.strftime("%Y-%m-%d %H:%M", time.localtime(p.stat().st_mtime)))
+                for v, p in reversed(self.versions(name).items())]
+
+    # -- changing ----------------------------------------------------------------
+    def _write(self, name, version, text):
+        folder = self._folders().get(name.upper()) or self.folder / name
+        folder.mkdir(parents=True, exist_ok=True)
+        try:
+            with open(folder / f"V{version}.st", "x", encoding="utf-8", newline="\n") as f:
+                f.write(text)
+        except FileExistsError:
+            raise CellError(f"{name} V{version} was saved somewhere else just now. Refresh the list and try again") \
+                from None
+
+    def check_new_name(self, name, but=""):
+        if not _NAME.fullmatch(name) or len(name) > 80:
+            raise CellError(f"'{name}' is not a valid name. Use letters, digits and _, and do not begin with a digit")
+        if name.upper() in _TAKEN or _WINDOWS.fullmatch(name):
+            raise CellError(f"'{name}' is a reserved name")
+        if name.upper() != but.upper() and self.versions(name):
+            raise CellError(f"There already is a '{self.spelling(name)}' in {self.place}")
+
+    def rename(self, name, new):
+        if not self.versions(name):
+            raise CellError(f"There is no '{name}' in {self.place}")
+        self.check_new_name(new, but=name)
+        for path, text in self._rename_files(name, new).items():
+            date = path.stat()
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text(text, encoding="utf-8", newline="\n")
+            os.replace(tmp, path)
+            os.utime(path, (date.st_atime, date.st_mtime))        # the version is as old as before
+        folder = self._folders()[name.upper()]
+        folder.rename(folder.with_name(new))
+
+    def delete(self, name):
+        files = self.versions(name)
+        if not files:
+            raise CellError(f"There is no '{name}' in {self.place}")
+        folder = self._folders()[name.upper()]
+        for path in files.values():
+            path.unlink()
+        try:
+            folder.rmdir()
+        except OSError:
+            pass                                     # it holds files that are not ours
+
+class UserLibrary(Versions):
     def load(self, name, version):
         """-> (chunk to compile, {needed block: version})"""
         source = self.source(name, version)
@@ -146,10 +202,6 @@ class UserLibrary:
                 return [loaded[n][1] for n in want]
             want = more
 
-    def spelling(self, name):
-        folder = self._folders().get(name.upper())
-        return folder.name if folder else name
-
     def dependents(self, name):
         """Blocks of which any version uses this one."""
         return [n for n in self.names() if n.upper() != name.upper()
@@ -165,9 +217,7 @@ class UserLibrary:
         version = version or self.newest(name)
         name = self.spelling(name)
         info = dict(name=name, version=version, kind="", description="", inputs=[], outputs=[], inouts=[], result="",
-                    source="", versions=[dict(version=v, date=time.strftime("%Y-%m-%d %H:%M",
-                                              time.localtime(p.stat().st_mtime)))
-                                         for v, p in reversed(self.versions(name).items())])
+                    source="", versions=self.dates(name))
         try:
             info["source"] = self.source(name, version)
             chunk, needs = self.load(name, version)
@@ -196,24 +246,6 @@ class UserLibrary:
         return info
 
     # -- changing ----------------------------------------------------------------
-    def _write(self, name, version, text):
-        folder = self._folders().get(name.upper()) or self.folder / name
-        folder.mkdir(parents=True, exist_ok=True)
-        try:
-            with open(folder / f"V{version}.st", "x", encoding="utf-8", newline="\n") as f:
-                f.write(text)
-        except FileExistsError:
-            raise CellError(f"{name} V{version} was saved somewhere else just now. Refresh the library and try again") \
-                from None
-
-    def _check_new_name(self, name, but=""):
-        if not _NAME.fullmatch(name) or len(name) > 80:
-            raise CellError(f"'{name}' is not a valid name. Use letters, digits and _, and do not begin with a digit")
-        if name.upper() in _TAKEN or _WINDOWS.fullmatch(name):
-            raise CellError(f"'{name}' is a reserved name")
-        if name.upper() != but.upper() and self.versions(name):
-            raise CellError(f"There already is a '{self.spelling(name)}' in your library")
-
     def _needs(self, name, text, known):
         """Other library blocks that text mentions -> [(name, version)]."""
         used = words(text) - {name.upper()}
@@ -230,7 +262,7 @@ class UserLibrary:
             if kind == "TYPE" and len(parse_st(text)["enums"]) != 1:
                 raise CellError("Give every type its own TYPE ... END_TYPE, so that each can be saved by itself")
             if not self.versions(name):
-                self._check_new_name(name)
+                self.check_new_name(name)
         known = {n.upper(): (self.spelling(n), v) for n, v in uses.items() if self.versions(n)}
         known |= {n.upper(): (n, max(self.newest(n), 1)) for _, n, _ in found}
         new, files = set(), {}
@@ -260,17 +292,15 @@ class UserLibrary:
         return [(n, known[n.upper()][1], n in new) for _, n, _ in found]
 
     def copy(self, name, version, new):
-        self._check_new_name(new)
+        self.check_new_name(new)
         text = self.source(name, version)
         if new.upper() in words(text):
             raise CellError(f"The name '{new}' is already used inside {name}")
         self._write(new, 1, rename_in(text, name, new))
 
-    def rename(self, name, new):
+
+    def _rename_files(self, name, new):
         """Also in the blocks that use it. Notebooks are not changed."""
-        if not self.versions(name):
-            raise CellError(f"There is no '{name}' in your library")
-        self._check_new_name(new, but=name)
         changes = {}
         for n in [name, *self.dependents(name)]:
             for v, path in self.versions(n).items():
@@ -281,29 +311,13 @@ class UserLibrary:
                     changes[path] = rename_in(text, name, new)
                 except STError:
                     raise CellError(f"{n} V{v} has an error, so the name cannot be changed there") from None
-        for path, text in changes.items():
-            date = path.stat()
-            tmp = path.with_suffix(".tmp")
-            tmp.write_text(text, encoding="utf-8", newline="\n")
-            os.replace(tmp, path)
-            os.utime(path, (date.st_atime, date.st_mtime))        # the version is as old as before
-        folder = self._folders()[name.upper()]
-        folder.rename(folder.with_name(new))
+        return changes
 
     def delete(self, name):
-        files = self.versions(name)
-        if not files:
-            raise CellError(f"There is no '{name}' in your library")
         users = self.dependents(name)
         if users:
             raise CellError(f"{name} is used by {', '.join(users)} in your library, so it cannot be deleted")
-        folder = self._folders()[name.upper()]
-        for path in files.values():
-            path.unlink()
-        try:
-            folder.rmdir()
-        except OSError:
-            pass                                     # it holds files that are not ours
+        super().delete(name)
 
 
 def uses_chunk(name, version, line=1):

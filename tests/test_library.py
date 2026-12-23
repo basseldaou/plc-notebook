@@ -210,6 +210,11 @@ class Catalog(unittest.TestCase):
                     plc.scan()
                 self.assertEqual(plc.state, "RUN", plc.fault)
                 self.assertTrue(all(p["text"] for p in b["inputs"] + b["outputs"]))
+                if b["kind"] == "FUNCTION":          # the pins are those of the call
+                    self.assertEqual(b["call"], f"{b['name']}({', '.join(p['name'] for p in b['inputs'])})")
+                    self.assertTrue(b["result"])
+                else:
+                    self.assertTrue(b["inputs"] and b["outputs"] or b["name"] in ("MC_CAM_REF",))
 
 
 class Insert(WithFolder):

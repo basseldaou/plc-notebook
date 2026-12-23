@@ -18,14 +18,15 @@ from pathlib import Path
 
 from . import __version__
 from .engine import STError, VirtualPLC
-from .engine.library import PRIM_INT, _conv
-from .engine.parser import Parser, lex
+from .engine.library import PRIM_ALL, PRIM_INT, _conv, fmt_time
+from .engine.parser import VAR_SECTIONS, Parser, lex
 from .project import locate
 from .recorder import Recorder
 
 IDLE_EXIT_S = float(os.environ.get("PLC_NOTEBOOK_IDLE_EXIT_S", "600"))
 MAX_STEPS = 1_000_000
 BATCH_STEPS = 500
+MAX_ELEMENTS = 32                                    # longer arrays are data, not settings
 
 
 class RuntimeFault(Exception):
@@ -49,7 +50,11 @@ def parse_value(ts, text, enums):
     bad = RuntimeFault(f"'{text}' is not a valid {ts.split(':')[-1]} value")
     if ts == "STRING":
         if len(text) >= 2 and text[0] == text[-1] == "'":
-            text = text[1:-1]
+            try:
+                toks = lex(text)
+            except STError:
+                raise bad from None
+            return toks[0].val if len(toks) == 2 and toks[0].kind == "str" else text[1:-1]
         return text
     if ts.startswith("ENUM:"):
         members = {n: v for v, n in enums.get(ts[5:], {}).items()}
@@ -88,6 +93,53 @@ def parse_value(ts, text, enums):
     raise bad
 
 
+
+def literal(ts, value, enums):
+    """The exact opposite of parse_value: a value as it is written in Structured Text."""
+    if ts == "BOOL":
+        return "TRUE" if value else "FALSE"
+    if ts in ("REAL", "LREAL"):
+        if not math.isfinite(value):
+            raise RuntimeFault("has no valid value at the moment")
+        value = _conv(ts, ts, value)
+        text = next(t for n in range(6, 18) if (t := f"{value:.{n}g}") and _conv(ts, ts, float(t)) == value)
+        return text if re.search(r"[.e]", text) else text + ".0"
+    if ts.startswith("ENUM:"):
+        name = enums.get(ts[5:], {}).get(value)
+        return name if name else str(value)
+    if ts == "STRING":
+        text = "".join({"$": "$$", "'": "$'", "\n": "$N", "\r": "$R", "\t": "$T"}.get(c, c) for c in value)
+        return f"'{text}'"
+    return fmt_time(value) if ts in ("TIME", "LTIME") else str(value)
+
+
+def assigned(toks):
+    """Variables to which the code gives a value -> upper-case names"""
+    found, depth, declares = set(), 0, False
+    for k, t in enumerate(toks):
+        if t.u in VAR_SECTIONS or t.u == "END_VAR":
+            declares = t.u != "END_VAR"
+        elif t.text in ("(", "["):
+            depth += 1
+        elif t.text in (")", "]"):
+            depth -= 1
+        elif t.text == "=>":
+            found.add(toks[k + 1].u)
+        elif t.text == ":=" and not declares and not depth:
+            j = k - 1
+            while j > 0:
+                if toks[j].text == "]":              # values[i] :=
+                    while j > 0 and toks[j].text != "[":
+                        j -= 1
+                    j -= 1
+                elif toks[j - 1].text == ".":
+                    j -= 2
+                else:
+                    break
+            found.add(toks[j].u)
+    return found
+
+
 class PlcInstance:
     """One PLC with its own cyclic thread."""
 
@@ -109,7 +161,7 @@ class PlcInstance:
                 plc.restore(self.plc.retained())
             run = self.plc is None or self.running or self.plc.state == "FAULT"
             self.plc, self.origins, self.owner, self.digest = plc, origins, owner, digest
-            self.program = program
+            self.program, self.source = program, source
             syms = [s for p in plc.info["pous"] if p.name == plc.info["main"] for s in p.syms.values()]
             self.constants = {s.name for s in syms if s.const}
             self.constants |= {s.name for s in plc.info["globals"].values() if s.const and s.name not in
@@ -217,22 +269,35 @@ class PlcInstance:
     def write(self, items):
         """Write several variables between two cycles: all of them or none."""
         with self.lock:
-            ready = []
+            ready, wrong = [], []
             for path, text in items:
-                if path.startswith("%"):
-                    addr = path.upper()
-                    ts = next((b[3] for b in self.plc._binds if b[0] == addr), None)
-                    if ts is None:
-                        raise RuntimeFault(f"Address {addr} is not used by the program")
-                else:
-                    ts = self._type(path)
-                    if re.split(r"[.\[]", path.strip())[0].upper() in self.constants:
-                        raise RuntimeFault(f"{path} is a CONSTANT")
-                if ts.startswith(("FB:", "ITF:", "ARRAY")) or not ts:
-                    raise RuntimeFault(f"{path} cannot be written as a whole. Write one element or input")
-                ready.append((path, parse_value(ts, text, self.plc.enums)))
+                try:
+                    ready.append((path, self._ready(path, text)))
+                except RuntimeFault as e:
+                    wrong.append(e if len(items) == 1 else RuntimeFault(self._with_name(path, str(e))))
+            if wrong:
+                raise RuntimeFault("\n".join(map(str, wrong)))
             for path, value in ready:
                 self.plc.set(path, value)
+
+    @staticmethod
+    def _with_name(path, message):
+        return message if re.search(rf"(?<!\w){re.escape(path)}(?!\w)", message, re.I) else f"{path}: {message}"
+
+    def _ready(self, path, text):
+        """The value to write. Raises RuntimeFault if it is not possible."""
+        if path.startswith("%"):
+            addr = path.upper()
+            ts = next((b[3] for b in self.plc._binds if b[0] == addr), None)
+            if ts is None:
+                raise RuntimeFault(f"Address {addr} is not used by the program")
+        else:
+            ts = self._type(path)
+            if re.split(r"[.\[]", path.strip())[0].upper() in self.constants:
+                raise RuntimeFault(f"{path} is a CONSTANT")
+        if ts.startswith(("FB:", "ITF:", "ARRAY")) or not ts:
+            raise RuntimeFault(f"{path} cannot be written as a whole. Write one element or input")
+        return parse_value(ts, text, self.plc.enums)
 
     def _type(self, path):
         try:
@@ -286,6 +351,62 @@ class PlcInstance:
                 rows.append([ts, v, self.plc.fmt(p)])
             return dict(info=self.info(), rows=rows)
 
+    def compare(self, items):
+        """Do these values fit, and does the PLC have them now? -> [present value, same, problem] each"""
+        with self.lock:
+            rows = []
+            for path, text in items:
+                try:
+                    wanted = self._ready(path, text)
+                    now, ts = self._now(path)
+                    rows.append([literal(ts, now, self.plc.enums), now == wanted, ""])
+                except RuntimeFault as e:
+                    rows.append(["", False, self._with_name(path, str(e))])
+            return dict(info=self.info(), rows=rows)
+
+    def _now(self, path):
+        """-> (value, type); of an input its signal"""
+        ts = self._type(path)
+        owner, attr, _, _ = self.plc._resolve(path)
+        addr = self.plc._in_attr.get((id(owner), attr))
+        return self.plc.rt.io[addr] if addr else self.plc.get(path), ts
+
+    def setpoints(self):
+        """Variables that the program only reads, so they are waiting for a value from outside -> [[name, value], ...]"""
+        with self.lock:
+            toks, main = lex(self.source), []
+            inside = False
+            for k, t in enumerate(toks):
+                if t.u == "PROGRAM" and toks[k + 1].u == self.plc.info["main"].upper():
+                    inside = True
+                if inside:
+                    main.append(t)
+                if t.u == "END_PROGRAM":
+                    inside = False
+            rows, by_main, by_any = self.plc.variables(), assigned(main), assigned(toks)
+            local = {r["name"].upper() for r in rows if r["kind"] != "global"}
+            found = []
+            for r in rows:
+                name, key = r["name"], r["name"].upper()
+                if (r["address"] or r["kind"] == "fb-out" or key in self.constants
+                        or key in (by_main if key in local else by_any)):
+                    continue
+                ts = self._type(name)
+                paths = [name]
+                if ts == "ARRAY":
+                    a = self.plc.get(name)
+                    if a.hi - a.lo >= MAX_ELEMENTS:
+                        continue
+                    paths = [f"{name}[{i}]" for i in range(a.lo, a.hi + 1)]
+                for path in paths:
+                    now, ts = self._now(path)
+                    if ts in PRIM_ALL or ts.startswith("ENUM:"):
+                        try:
+                            found.append([path, literal(ts, now, self.plc.enums)])
+                        except RuntimeFault:
+                            pass
+            return dict(info=self.info(), rows=found)
+
     def trace(self, wanted, epoch):
         with self.lock:
             try:
@@ -338,6 +459,10 @@ class Runtime:
             return plc.read(req["paths"])
         if op == "values":
             return plc.values(req["paths"])
+        if op == "compare":
+            return plc.compare(req["items"])
+        if op == "setpoints":
+            return plc.setpoints()
         if op == "trace":
             return plc.trace(req["signals"], req.get("epoch"))
         if op == "write":

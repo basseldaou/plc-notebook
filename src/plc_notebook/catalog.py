@@ -178,6 +178,33 @@ FUNCTIONS = {
     "FIND": ("Text", "FIND(S, T)", "Place of T in S, or 0 if it is not there.", "i := FIND(s, 'OK');"),
     "TIME": ("Time", "TIME()", "Time since the PLC started.", "t := TIME();"),
 }
+# name: (inputs, result). ANY_NUM: whole or real number, ANY_REAL: REAL or LREAL, ANY_BIT: BYTE, WORD, ...
+_X = "X ANY_NUM Value"
+_ANGLE = "X ANY_NUM Angle in radians"
+_SAME = "ANY_NUM, the larger type of the inputs"
+FUNCTION_PINS = {
+    "LIMIT": (("Min ANY_NUM Lower limit", "Value ANY_NUM Value to limit", "Max ANY_NUM Upper limit"), _SAME),
+    "MIN": (("A ANY_NUM First value", "B ANY_NUM Second value, more are possible"), _SAME),
+    "MAX": (("A ANY_NUM First value", "B ANY_NUM Second value, more are possible"), _SAME),
+    "SEL": (("G BOOL Chooses", "A ANY Result while G is FALSE", "B ANY Result while G is TRUE"), "Type of A and B"),
+    "MUX": (("K ANY_INT Number of the value, from 0", "A ANY Result if K = 0", "B ANY Result if K = 1",
+             "C ANY Result if K = 2, more are possible"), "Type of the values"),
+    "ABS": ((_X,), "Type of X"),
+    **{n: ((_X,), "ANY_REAL") for n in ("SQRT", "EXP", "LN", "LOG", "ATAN")},
+    **{n: ((_ANGLE,), "ANY_REAL") for n in ("SIN", "COS", "TAN")},
+    **{n: (("X ANY_NUM Value from -1.0 to 1.0",), "ANY_REAL, an angle in radians") for n in ("ASIN", "ACOS")},
+    "EXPT": (("X ANY_NUM Base", "Y ANY_NUM Exponent"), "ANY_REAL"),
+    "ATAN2": (("Y ANY_NUM Vertical coordinate", "X ANY_NUM Horizontal coordinate"), "ANY_REAL, an angle in radians"),
+    **{n: (("X ANY_REAL Value to round",), "ANY_INT") for n in ("TRUNC", "FLOOR", "CEIL")},
+    "INT_TO_REAL": (("X INT Value to convert",), "REAL"),
+    **{n: (("X ANY_BIT Bits to shift", "N ANY_INT Number of places"), "Type of X") for n in ("SHL", "SHR")},
+    "LEN": (("S STRING Text",), "ANY_INT"),
+    "CONCAT": (("A STRING First text", "B STRING Text to put behind it"), "STRING"),
+    **{n: (("S STRING Text", "N ANY_INT Number of characters"), "STRING") for n in ("LEFT", "RIGHT")},
+    "MID": (("S STRING Text", "N ANY_INT Number of characters", "P ANY_INT First place, from 1"), "STRING"),
+    "FIND": (("S STRING Text to search in", "T STRING Text to find"), "ANY_INT"),
+    "TIME": ((), "TIME"),
+}
 FUNCTION_VARS = ("b : BOOL;", "i : INT;", "r : REAL;", "w : WORD;", "s : STRING;", "t : TIME;")
 
 # id: (label with & before the menu key, text). ${...} is selected after inserting, ${i} is a loop variable.
@@ -218,5 +245,6 @@ def catalog():
     for name, (group, call, description, code) in FUNCTIONS.items():
         used = [v for v in FUNCTION_VARS if v[0] in "".join(c if c.isalnum() or c == "_" else " " for c in code).split()]
         out["standard"].append(dict(name=name, group=group, kind="FUNCTION", description=description, call=call,
-                                    inputs=[], outputs=[], example=_program(used, code)))
+                                    inputs=[dict(zip(("name", "type", "text"), p.split(" ", 2))) for p in FUNCTION_PINS[name][0]],
+                                    outputs=[], result=FUNCTION_PINS[name][1], example=_program(used, code)))
     return out

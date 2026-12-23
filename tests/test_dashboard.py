@@ -1,5 +1,6 @@
 import asyncio
 import json
+import tempfile
 import unittest
 
 import helpers
@@ -7,6 +8,7 @@ from plc_notebook.client import Client, stop_runtime
 from plc_notebook.dashboard import Dashboard
 from plc_notebook.engine import VirtualPLC
 from plc_notebook.project import CellError, split_cell
+from plc_notebook.recipe_book import RecipeBook
 from plc_notebook.runtime import RuntimeFault
 
 SOURCE = """PROGRAM PLC_PRG
@@ -147,6 +149,80 @@ class Operation(unittest.TestCase):
         self.assertEqual([p.upper() for p in board.paths], ["SPEED", "ON", "COUNT"])
         self.assertEqual(board.elements[0]["options"], {"speed": 0})
         self.assertEqual(board.elements[2]["options"], {"position": 0, "count": 2, "max": 3})
+
+    def recipes(self, body, messages):
+        """Open a dashboard with recipes, send what its view would send -> (dashboard, answers)"""
+        known = {c.recipe.name: c.recipe for c in split_cell(
+            "RECIPE Fast Speed := 9.5; count := 4; END_RECIPE RECIPE Slow Speed := 2.0; count := 1; END_RECIPE RECIPE Bad On := 5; END_RECIPE")[0]}
+        sent = []
+
+        async def main():
+            b = Dashboard(self.client, self.plc, layout(body), lambda name, version: (known[name], f"V{version}" if version else "from this notebook"), self.book)
+            b.send = sent.append
+            b.start()
+            await asyncio.sleep(0.2)
+            for m in messages:
+                b._on_message(None, dict(m, element=0, view="v"), [])
+            await asyncio.sleep(0.5)
+            b.close()
+            return b
+        with tempfile.TemporaryDirectory() as tmp:
+            self.book = RecipeBook(tmp)
+            self.book.save("RECIPE Other\nSpeed := 1.0;\nEND_RECIPE")            # has other variables, so it is not shown
+            b = asyncio.run(main())
+            self.saved = {n: [self.book.source(n, v) for v in self.book.versions(n)] for n in self.book.names()}
+        return b, sent
+
+    def test_recipe_is_loaded_and_compared(self):
+        self.client.call("write", name=self.plc, items=[["On", "TRUE"]])
+        b, sent = self.recipes("RECIPES 'R' : Fast, Slow V3 (ENABLE := On);", [dict(type="write", value="Fast", id=1)])
+        self.assertEqual([(r["name"], r["origin"]) for r in b.elements[0]["recipes"]], [("Fast", "from this notebook"), ("Slow V3", "V3")])
+        states = [[[row[1] for row in s] for s in m["states"]] for m in sent if m["type"] == "recipes"]
+        self.assertEqual((states[0][0][0], states[-1]), (False, [[True, True], [False, False]]))
+        self.assertEqual((self.value("Speed"), self.value("count")), (9.5, 4))
+        self.assertTrue(any(m["type"] == "written" and m["id"] == 1 for m in sent))
+        self.client.call("write", name=self.plc, items=[["On", "FALSE"]])
+        _, sent = self.recipes("RECIPES 'R' : Fast, Slow (ENABLE := On);", [dict(type="write", value="Slow", id=1)])
+        self.assertTrue(any("not possible while On is FALSE" in m.get("text", "") for m in sent))
+        self.assertEqual(self.value("Speed"), 9.5)
+        with self.assertRaisesRegex(RuntimeFault, "line 2: recipe Bad does not fit PLC"):
+            self.recipes("RECIPES : Fast, Bad;", [])
+
+    def test_operator_makes_and_changes_recipes(self):
+        def edit(name, base="Fast", new=False, **values):
+            return dict(type="edit", base=base, new=new, name=name, values=values)
+        speed = self.value("Speed")
+        edits = [edit("Fast", Speed="8.5"), edit("Mint", new=True, Speed="7.25"), edit("Slow", new=True), edit("Fast", Speed="quick", count="99999"),
+                 edit("a b", new=True), edit("Fast", count="5; Speed := 1"), edit("Mint", base="Mint", count="6")]
+        self.client.call("write", name=self.plc, items=[["On", "TRUE"]])
+        _, sent = self.recipes("RECIPES : Fast, Slow (EDIT := On);", edits)
+        answers = [m for m in sent if m["type"] == "edited"]
+        self.assertEqual([m["ok"] for m in answers], [True, True, False, False, False, False, True], answers)
+        self.assertEqual(answers[0]["text"], "Saved Fast V2. Press Load to use it")
+        self.assertIn("already is a recipe Slow", answers[2]["text"])
+        self.assertRegex(answers[3]["text"], "quick.*\n.*99999")
+        self.assertEqual({n: len(v) for n, v in self.saved.items()}, {"Fast": 2, "Mint": 2, "Other": 1})
+        last = [m for m in sent if m["type"] == "recipes"][-1]["recipes"]
+        self.assertEqual([(r["name"], r["origin"], [i[1] for i in r["items"]]) for r in last],
+                         [("Fast", "V2", ["8.5", "4"]), ("Slow", "from this notebook", ["2.0", "1"]), ("Mint", "V2", ["7.25", "6"])])
+        self.assertEqual(self.value("Speed"), speed)                         # saving does not load
+        self.client.call("write", name=self.plc, items=[["On", "FALSE"]])
+        _, sent = self.recipes("RECIPES : Fast, Slow (EDIT := On);", edits[:1])
+        self.assertEqual([m["ok"] for m in sent if m["type"] == "edited"], [False])
+        self.assertEqual(list(self.saved), ["Other"])
+        _, sent = self.recipes("RECIPES : Fast, Slow;", edits[:1])
+        self.assertFalse([m for m in sent if m["type"] == "edited"])
+
+    def test_mixer_gets_its_signals(self):
+        async def build():
+            return Dashboard(self.client, self.plc, layout("MIXER : On (LABELS := 'Water', LEVEL := Speed, MAX := 5, DRAIN := On);"))
+        board = asyncio.run(build())
+        self.assertEqual(board.elements[0]["options"], {"labels": ["Water"], "level": 1, "max": 5, "drain": 0} if board.paths[0] == "On" else
+                         {"labels": ["Water"], "level": 0, "max": 5, "drain": 1})
+        for body, text in (("MIXER : On (MAX := 5);", "needs LEVEL"), ("MIXER : On (LEVEL := Speed, MAX := 5, LABELS := 'a, b');", "one text for each valve"),
+                           ("RECIPES : A V2 (EDIT := On);", "Leave out the version")):
+            with self.subTest(body), self.assertRaisesRegex(CellError, text):
+                layout(body)
 
     def test_axis_marks_get_their_signals(self):
         async def build():

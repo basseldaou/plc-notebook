@@ -15,6 +15,7 @@ from .blocks import FOLDER, UserLibrary
 from .client import Client
 from .layout import KINDS
 from .project import COMMANDS, CellError, Project, split_cell
+from .recipe_book import FOLDER as RECIPE_FOLDER, RecipeBook
 from .render import snapshot_text, status_html, table_html
 from .runtime import RuntimeFault
 
@@ -24,7 +25,7 @@ _WORDS = sorted(RESERVED | set(BUILTINS) | {s["text"] for s in STD_FBS.values()}
                 {"CONFIGURATION", "END_CONFIGURATION", "RESOURCE", "END_RESOURCE", "ON", "TASK", "WITH", "INTERVAL",
                  "PRIORITY", "GET", "SET", "TRUE", "FALSE", "BOOL", "INT", "DINT", "REAL", "LREAL", "TIME", "STRING", "WORD",
                  "BYTE", "UINT", "UDINT", "END_DASHBOARD", "GROUP", "END_GROUP", "COLOR", "ENABLE", "UNIT", "DECIMALS",
-                 "SECONDS", "USES"} | set(KINDS))
+                 "SECONDS", "USES", "RECIPE", "END_RECIPE"} | set(KINDS))
 
 
 def _default_name(session):
@@ -46,6 +47,7 @@ class PlcKernel(IPythonKernel):
         super().__init__(**kwargs)
         session = os.environ.get("JPY_SESSION_NAME", "")
         self.library = UserLibrary(FOLDER)           # Jupyter starts a kernel in the folder of the notebook
+        self.recipes = RecipeBook(RECIPE_FOLDER)
         self.project = Project(_default_name(session), self.library)
         self.client = Client(session or f"notebook {uuid.uuid4().hex[:8]}")
         self.current = None                          # PLC that RUN, SHOW, ... act on
@@ -56,7 +58,7 @@ class PlcKernel(IPythonKernel):
     def _library_opened(self, comm, _msg):
         """The library sidebar of JupyterLab asks through this channel."""
         from .librarian import Librarian
-        librarian = Librarian(self.library.folder)
+        librarian = Librarian(self.library.folder, self.recipes, self._ask_plc)
 
         def answer(msg):
             request = msg["content"]["data"]
@@ -104,13 +106,16 @@ class PlcKernel(IPythonKernel):
         owned = cell_id is not None and any(c.cell_id == cell_id for c in self.project.chunks)
         if not chunks and not owned:
             return
+        before = [c.text for c in self.project.chunks if not c.recipe]
         moved = self.project.update(chunks, cell_id, label)
         if moved:
             self._print(f"Replaces the declaration from another cell: {', '.join(moved)}")
+        if [c.text for c in self.project.chunks if not c.recipe] == before and not any(not c.recipe for c in chunks):
+            return self._tell_recipes(chunks)        # the program is the same as before
         source, origins, cfg = self.project.build()
         if not self.project.has_program():
             self._print("OK. Waiting for a PROGRAM before a PLC can be started.")
-            return
+            return self._tell_recipes(chunks)
         info = self.client.call("download", name=cfg.name, source=source, origins=origins, cycle_ms=cfg.cycle_ms,
                                 program=cfg.program)
         self.current = info["name"]
@@ -121,6 +126,42 @@ class PlcKernel(IPythonKernel):
                 self._print(f"This notebook uses {name} V{version}. V{newest} is in your library")
         self._print(f"OK. PLC {info['name']} {what}: {info['state']}, program {info['program']}, "
                     f"cycle {info['cycle_ms']} ms")
+        self._tell_recipes(chunks)
+
+    # -- recipes -----------------------------------------------------------------------
+    def _ask_plc(self, op, **args):
+        return self.client.call(op, name=self._target(), **args)
+
+    def _tell_recipes(self, chunks):
+        """Say whether the recipes of this cell fit the PLC. It may still be the wrong one, so this is no error."""
+        for recipe in (c.recipe for c in chunks if c.recipe):
+            text = f"Recipe {recipe.name}: {_count(recipe)}"
+            if self.current is None:
+                self._print(f"{text}. Not checked yet, because there is no PLC")
+                continue
+            data = self._ask_plc("compare", items=recipe.writes())
+            wrong = [r[2] for r in data["rows"] if r[2]]
+            self._print(f"{text}. It does not fit PLC {data['info']['name']}:\n    " + "\n    ".join(wrong) if wrong
+                        else f"{text}, fits PLC {data['info']['name']}")
+
+    def _recipe(self, name, version=None):
+        """-> (Recipe, where it comes from). Without a version, a recipe in a cell of the notebook has priority."""
+        own = self.project.recipes.get(name.upper())
+        if own and version is None:
+            return own, "from this notebook"
+        if version is None and not self.recipes.versions(name):
+            have = [r.name for r in self.project.recipes.values()] + self.recipes.names()
+            raise CellError(f"There is no recipe '{name}'. Available: {', '.join(dict.fromkeys(have)) or 'none'}")
+        recipe, version = self.recipes.load(name, version)
+        return recipe, f"V{version}"
+
+    def _load(self, name, version):
+        recipe, origin = self._recipe(name, version)
+        try:
+            self._ask_plc("write", items=recipe.writes())
+        except RuntimeFault as e:
+            raise RuntimeFault(f"Recipe {recipe.name} is not loaded, and no value was changed:\n{e}") from None
+        self._print(f"Loaded recipe {recipe.name} ({origin}) into PLC {self.current}: {_count(recipe)}")
 
     def _target(self):
         if self.current is None:
@@ -131,6 +172,8 @@ class PlcKernel(IPythonKernel):
         cmd = group[0]
         if cmd.name == "WRITE":
             self.client.call("write", name=self._target(), items=[c.args for c in group])
+        elif cmd.name == "LOAD":
+            self._load(*cmd.args)
         elif cmd.name == "CONNECT":
             self._connect(cmd.args[0] if cmd.args else None, cell_id)
         elif cmd.name == "TRACE":
@@ -182,7 +225,7 @@ class PlcKernel(IPythonKernel):
         from .dashboard import Dashboard
         if layout.plc:
             self.current = self.client.call("snapshot", name=layout.plc)["name"]
-        board = Dashboard(self.client, self._target(), layout)
+        board = Dashboard(self.client, self._target(), layout, self._recipe, self.recipes)
         display(board)
         board.start()
         self._keep(board, cell_id)
@@ -198,7 +241,7 @@ class PlcKernel(IPythonKernel):
         names = set(re.findall(r"[A-Za-z_]\w*", code)) - {start}
         for c in self.project.chunks:
             names |= set(re.findall(r"[A-Za-z_]\w*", c.text))
-        names |= set(self.library.names())
+        names |= set(self.library.names()) | set(self.recipes.names())
         if self.current:
             try:
                 names |= {r["name"] for r in self.client.call("snapshot", name=self.current)["variables"]}
@@ -221,6 +264,10 @@ class PlcKernel(IPythonKernel):
             p.close()
         self.client.close()
         return super().do_shutdown(restart)
+
+
+def _count(recipe):
+    return f"{len(recipe.items)} value{'s' if len(recipe.items) != 1 else ''}"
 
 
 def _group_writes(commands):

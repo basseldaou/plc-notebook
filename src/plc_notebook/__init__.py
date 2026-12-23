@@ -1,2 +1,2 @@
 """Virtual PLC for Jupyter: Structured Text cells, no Python."""
-__version__ = "0.7.0"
+__version__ = "0.8.0"

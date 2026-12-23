@@ -6,9 +6,10 @@ from .config import Config, parse_config
 from .engine import STCompileError, STError, compile_st, lex, parse_st
 from .engine.parser import RESERVED
 from .layout import parse_dashboard
+from .recipes import Recipe, parse_recipe
 
 DECLARATIONS = ("TYPE", "VAR_GLOBAL", "PROGRAM", "FUNCTION_BLOCK", "FUNCTION", "INTERFACE", "CONFIGURATION")
-COMMANDS = ("CONNECT", "RUN", "STOP", "STEP", "RESET", "SHOW", "TRACE", "DASHBOARD")
+COMMANDS = ("CONNECT", "RUN", "STOP", "STEP", "RESET", "SHOW", "TRACE", "DASHBOARD", "LOAD")
 
 
 class CellError(Exception):
@@ -25,6 +26,7 @@ class Chunk:
     cell_id: str | None = None
     config: Config | None = None
     uses: tuple | None = None       # (library block, version)
+    recipe: Recipe | None = None
 
 
 @dataclass
@@ -74,6 +76,20 @@ def _split(source):
         elif t.kind == "id" and t.u == "USES" and toks[i + 1].kind == "id":
             new, i = _uses(toks, i)
             chunks += new
+        elif t.kind == "id" and t.u == "RECIPE" and toks[i + 1].kind == "id":
+            k = i
+            recipe, i = parse_recipe(source, toks, i)
+            key = ("recipe", recipe.name.upper())
+            if any(key in c.keys for c in chunks):
+                raise STError(f"This cell has two recipes with the name {recipe.name}", t.line, t.col)
+            text = source[t.pos:toks[i].pos + len("END_RECIPE")]
+            begin = toks[k - 1].pos + len(toks[k - 1].text) if k else 0
+            above = source[begin:t.pos]
+            if k:                                    # what is behind the statement before belongs to that one
+                above = above.partition("\n")[2]
+            recipe.source = above.rpartition("\n\n")[2].strip() + "\n" * bool(above.strip()) + text
+            chunks.append(Chunk(text, t.line, {key}, "RECIPE", recipe=recipe))
+            i += 1
         else:
             cmd, i = _command(source, toks, i)
             commands.append(cmd)
@@ -133,7 +149,7 @@ def _command(source, toks, i):
         return Command("WRITE", [source[t.pos:toks[j].pos].strip(), value], t.line), k
     if t.kind != "id" or t.u not in COMMANDS:
         raise STError(f"Unexpected '{t.text}'. A cell holds PROGRAM, FUNCTION_BLOCK, FUNCTION, INTERFACE, TYPE, "
-                      f"VAR_GLOBAL, CONFIGURATION or USES, or online commands: {', '.join(COMMANDS)}, Variable := value;",
+                      f"VAR_GLOBAL, CONFIGURATION, RECIPE or USES, or online commands: {', '.join(COMMANDS)}, Variable := value;",
                       t.line, t.col)
     if t.u == "DASHBOARD":
         layout, j = parse_dashboard(toks, i)
@@ -155,6 +171,11 @@ def _command(source, toks, i):
         if len(rest) > 1 or (rest and rest[0].kind != "id"):
             raise STError("CONNECT takes one PLC name, for example CONNECT Line1;", t.line, t.col)
         args = [rest[0].text] if rest else []
+    elif t.u == "LOAD":
+        version = re.fullmatch(r"V([1-9]\d{0,5})", rest[1].u) if len(rest) == 2 else None
+        if not rest or rest[0].kind != "id" or len(rest) > 1 and not version:
+            raise STError("LOAD takes a recipe, for example LOAD Shampoo_500ml; or LOAD Shampoo_500ml V2;", t.line, t.col)
+        args = [rest[0].text, int(version[1]) if version else None]
     else:
         if rest:
             raise STError(f"{t.u} takes no arguments", rest[0].line, rest[0].col)
@@ -203,6 +224,11 @@ class Project:
     def declared(self):
         return {n for c in self.chunks for kind, n in c.keys if kind in ("pou", "type")}
 
+    @property
+    def recipes(self):
+        """Recipes in the cells of this notebook -> {upper-case name: Recipe}"""
+        return {c.recipe.name.upper(): c.recipe for c in self.chunks if c.recipe}
+
     def library_blocks(self):
         return self.library.resolve(self.uses, self.declared()) if self.library and self.uses else []
 
@@ -210,7 +236,7 @@ class Project:
         """Library blocks that the notebook mentions without a USES."""
         if not self.library:
             return ""
-        used = {t.u for c in self.chunks if c.kind != "CONFIGURATION" for t in lex(c.text) if t.kind == "id"}
+        used = {t.u for c in self.chunks if c.kind not in ("CONFIGURATION", "RECIPE") for t in lex(c.text) if t.kind == "id"}
         known = self.declared() | {n.upper() for n in self.uses}
         found = [f"{n} V{self.library.newest(n)}" for n in self.library.names() if n.upper() in used - known]
         return f"\nIn your library. Add this to a cell and run it:  USES {', '.join(found)};" if found else ""
@@ -219,7 +245,7 @@ class Project:
         """-> (source, origins); origins = [(first line, label, line in cell)]."""
         parts, origins, line = [], [], 1
         for c in self.chunks + self.library_blocks():
-            if c.kind in ("CONFIGURATION", "USES"):
+            if c.kind in ("CONFIGURATION", "USES", "RECIPE"):
                 continue
             parts.append(c.text)
             origins.append((line, c.label, c.line))

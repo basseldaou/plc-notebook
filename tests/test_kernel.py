@@ -161,6 +161,25 @@ class KernelTest(unittest.TestCase):
                               ("DASHBOARD 'x'\nLAMP : Motor\nEND_DASHBOARD", "Expected ';'")):
             self.assertIn(message, first.run(code)[1])
 
+    def test_recipes(self):
+        nb = Notebook()
+        self.addCleanup(nb.close)
+        self.assertIn("Not checked yet", nb.run("RECIPE A\n  Speed := 7;\nEND_RECIPE")[1])
+        self.assertIn("Recipe B: 1 value, fits PLC", nb.run(helpers.CONVEYOR + "RECIPE B Speed := 8; END_RECIPE")[1])
+        status, out, _ = nb.run("LOAD A;\nSHOW Speed;")
+        self.assertEqual(status, "ok", out)
+        self.assertRegex(out, r"Loaded recipe A \(from this notebook\).*1 values?\n(.*\n)*.*Speed = 7")
+        out = nb.run("RECIPE A\n  Speed := 9;\n  Nope := 1;\nEND_RECIPE")[1]
+        self.assertNotIn("PLC B", out)
+        self.assertRegex(out, r"does not fit PLC (.*\n)+.*No variable 'Nope'")
+        status, out, _ = nb.run("LOAD A;")
+        self.assertEqual(status, "error")
+        self.assertIn("no value was changed", out)
+        self.assertRegex(nb.run("SHOW Speed;")[1], "Speed = 7")
+        self.assertIn("Available: A, B", nb.run("LOAD C;")[1])
+        self.assertIn("<widget>", nb.run("DASHBOARD 'x'\nRECIPES : B;\nEND_DASHBOARD")[1])
+        self.assertIn("recipe A does not fit", nb.run("DASHBOARD 'x'\nRECIPES : A;\nEND_DASHBOARD")[1])
+
     def test_library_channel(self):
         nb = Notebook()
         self.addCleanup(nb.close)
@@ -180,7 +199,7 @@ class KernelTest(unittest.TestCase):
         self.assertIn("LIMIT", nb.kc.complete("LIM", 3, reply=True, timeout=10)["content"]["matches"])
 
     def test_example_notebooks_run(self):
-        for path in sorted((helpers.ROOT / "notebooks").glob("0*_*.ipynb")):
+        for path in sorted((helpers.ROOT / "notebooks").glob("[0-9]*_*.ipynb")):
             with self.subTest(path.name):
                 nb = nbformat.read(path, as_version=4)
                 nbformat.validate(nb)
@@ -192,6 +211,8 @@ class KernelTest(unittest.TestCase):
                 if path.name.startswith("01"):
                     self.assertRegex(shown, r"delay\.Q +\= TRUE")
                     self.assertRegex(shown, r"counter\.CV = 1\n +Full +\= FALSE")
+                if path.name.startswith("10"):
+                    self.assertRegex(shown, r"Batches = 1\n +Total +\= 850\n +Level +\= 0\n +Step +\= READY.*\n +Message = 'Recipe is valid'")
 
 
 if __name__ == "__main__":
