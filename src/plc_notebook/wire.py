@@ -4,6 +4,9 @@ import uuid
 
 from .engine.library import PRIM_INT
 
+IP4, ARP = 0x0800, 0x0806                            # types of Ethernet telegrams
+BROADCAST = b"\xff" * 6
+
 
 # ── process data ─────────────────────────────────────────────────────────────
 def size_of(ts):
@@ -152,3 +155,35 @@ def signal_fields(r, area, base, texts):
         place = base + off
         r.note(source, text, ts.split(":")[-1] + (f", bit {bit} of this byte" if bit is not None else f", {first}")
                + f". The receiver writes it to {goal}.", place, place + (size_of(ts) or 1))
+
+
+# ── Ethernet and IP ──────────────────────────────────────────────────────────
+def pad(frame):
+    return frame + bytes(max(0, 60 - len(frame)))
+
+
+def arp(dst, src, asks, src_ip, dst_ip):
+    return pad((BROADCAST if asks else dst) + src + struct.pack(">HHHBBH", ARP, 1, IP4, 6, 4, 1 if asks else 2)
+               + src + src_ip + (bytes(6) if asks else dst) + dst_ip)
+
+
+def checksum(data):
+    """The checksum of IP, UDP and TCP"""
+    data += bytes(len(data) % 2)
+    total = sum(struct.unpack(f">{len(data) // 2}H", data))
+    while total >> 16:
+        total = (total & 0xFFFF) + (total >> 16)
+    return ~total & 0xFFFF
+
+
+def arp_fields(r):
+    with r.group("ARP", "Finds the hardware address that belongs to an IP address."):
+        r.field("Hardware", 2, "", {1: "Ethernet"})
+        r.field("Protocol", 2, "", {IP4: "IPv4"})
+        r.field("Lengths", 2, "Length of a hardware address and of an IP address.", lambda v: f"{v >> 8} and {v & 255} bytes")
+        op = r.field("Operation", 2, "", {1: "request", 2: "reply"})
+        mac = r.bytes("Sender MAC", 6, mac_text)
+        ip = r.bytes("Sender IP", 4, ip_text)
+        r.bytes("Target MAC", 6, mac_text, "All zeros in a request: this is what the sender wants to know.")
+        target = r.bytes("Target IP", 4, ip_text)
+    return "ARP", f"Who has {ip_text(target)}? Tell {ip_text(ip)}" if op == 1 else f"{ip_text(ip)} is at {mac_text(mac)}"

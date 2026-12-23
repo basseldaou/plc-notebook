@@ -2,7 +2,7 @@
 
 A network is simulated telegram by telegram on its own clock: the sender builds the bytes, the receiver reads its values
 from them. What the wire shows is therefore exactly what the PLCs have exchanged. This file holds what all protocols
-share; net_profinet.py, net_ethercat.py and net_canopen.py hold how each one works.
+share; net_profinet.py, net_ethercat.py, net_canopen.py and net_modbus.py hold how each one works.
 """
 import base64
 import json
@@ -291,8 +291,9 @@ class Network:
 def make_network(spec, *args):
     from .net_canopen import CanopenNetwork
     from .net_ethercat import EthercatNetwork
+    from .net_modbus import ModbusNetwork
     from .net_profinet import ProfinetNetwork
-    return {"PROFINET": ProfinetNetwork, "ETHERCAT": EthercatNetwork, "CANOPEN": CanopenNetwork}[spec["protocol"]](spec, *args)
+    return {"PROFINET": ProfinetNetwork, "ETHERCAT": EthercatNetwork, "CANOPEN": CanopenNetwork, "MODBUS": ModbusNetwork}[spec["protocol"]](spec, *args)
 
 
 def digest(spec):

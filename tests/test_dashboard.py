@@ -220,9 +220,18 @@ class Operation(unittest.TestCase):
         self.assertEqual(board.elements[0]["options"], {"labels": ["Water"], "level": 1, "max": 5, "drain": 0} if board.paths[0] == "On" else
                          {"labels": ["Water"], "level": 0, "max": 5, "drain": 1})
         for body, text in (("MIXER : On (MAX := 5);", "needs LEVEL"), ("MIXER : On (LEVEL := Speed, MAX := 5, LABELS := 'a, b');", "one text for each valve"),
-                           ("RECIPES : A V2 (EDIT := On);", "Leave out the version")):
+                           ("RECIPES : A V2 (EDIT := On);", "Leave out the version"), ("ENERGY : a, b, c (LEVEL := d);", "needs four powers"),
+                           ("ENERGY : a, b, c, d;", "needs LEVEL"), ("ENERGY : a, b, c, d (LEVEL := e, MAX := 0);", "MAX must be greater")):
             with self.subTest(body), self.assertRaisesRegex(CellError, text):
                 layout(body)
+
+    def test_energy_gets_its_signals(self):
+        async def build(line):
+            return Dashboard(self.client, self.plc, layout(line))
+        e = asyncio.run(build("ENERGY : Speed, Speed, Speed, Speed (LEVEL := Speed);")).elements[0]
+        self.assertEqual((e["text"], e["refs"], e["options"]), ("", [0, 0, 0, 0], {"level": 0}))
+        with self.assertRaisesRegex(RuntimeFault, "On must be a number"):
+            asyncio.run(build("ENERGY : Speed, Speed, Speed, On (LEVEL := Speed);"))
 
     def test_axis_marks_get_their_signals(self):
         async def build():

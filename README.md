@@ -96,6 +96,7 @@ Every element has the form `ELEMENT 'Text' : Variable (options);`
 | `PICKPLACE` | 2 `AXIS_REF`: to the side, up and down | A gantry with gripper, a belt with parts and a box | `MIN`, `MAX` (of the first axis), `DEPTH` (second axis at the table; 0 is up), `SIZE` of a part, `PICK` (position of the belt end), `BOXX` and `BOXZ` (arrays with the places in the box), `GRIPPER`, `HELD` (`BOOL`), `COUNT` (parts in the box). All needed. `FEED` (next part on the belt in %) |
 | `RECIPES` | 1 to 12 [recipes](#recipes) instead of a variable, for example `Shampoo_500ml, Soap_250ml V2` | The operator chooses a recipe, sees what differs from the PLC, and loads it. With `EDIT` also makes and changes recipes | `ENABLE`, `EDIT` |
 | `MIXER` | 1 to 5 `BOOL`: the inlet valves | A mixing vessel with storage tanks, pipes, agitator and heating jacket | `LEVEL` with `MAX` (required), `UNIT`, `LABELS` (one text for each valve), `AGITATOR` (rpm), `TEMPERATURE`, `HEATER`, `COOLER`, `DRAIN` |
+| `ENERGY` | 4 numbers: power of solar panels, grid, battery and house | A house whose power flows can be seen | `LEVEL` (required: charge of the battery in %), `MAX` (highest power, normally 10), `UNIT`. Positive means: solar gives, grid is bought, battery is charged, house consumes |
 
 - `GROUP 'Title'` ... `END_GROUP` puts elements in one box.
 - `COLOR` is `GREEN`, `RED`, `YELLOW`, `BLUE` or `GRAY`.
@@ -122,6 +123,7 @@ underlined letter:
 | Alt+T, N | PROFINET network |
 | Alt+T, E | EtherCAT network |
 | Alt+T, C | CANopen network |
+| Alt+T, D | Modbus TCP network |
 
 - A template goes into the current cell if it is empty, otherwise into a new cell below.
 - A property or method goes into the interface or function block that contains the cursor. In a function block it comes
@@ -325,7 +327,7 @@ Between two points the slave starts and ends at rest. With `Linear := TRUE` it m
 
 ## Network
 
-Two or more virtual PLCs can exchange signals through a simulated network: **PROFINET**, **EtherCAT** or **CANopen**.
+Two or more virtual PLCs can exchange signals through a simulated network: **PROFINET**, **EtherCAT**, **CANopen** or **Modbus TCP**.
 Each PLC has its own notebook. Only the notebook of the controller describes the network.
 
 ### PROFINET
@@ -388,9 +390,29 @@ END_NETWORK
 - **HEARTBEAT:** time between two signs of life, `T#50ms` to `T#5s`. Default: `T#200ms`. After twice this time without one, the partner counts as lost.
 - **Limit:** 4 telegrams of 8 bytes for each node and direction.
 
+### Modbus TCP
+
+Example: `19_modbus_home.ipynb` with `20_modbus_meter.ipynb` and `21_modbus_battery.ipynb`.
+
+```
+NETWORK Energy : MODBUS
+  CLIENT Home (CYCLE := T#100ms);
+  SERVER Battery (TIMEOUT := T#1s)
+    Home.SetPower  => Battery.SetPower;
+    Battery.Charge => Home.Charge;
+    ONLINE         => Home.BatteryOnline;
+  END_SERVER
+END_NETWORK
+```
+
+- **Tables:** `BOOL` to the server goes into coils, numbers into holding registers. `BOOL` from the server comes from discrete inputs, numbers from input registers. All begin at address 0, in the order in which you write them.
+- **CYCLE:** in this time the client writes and reads all signals, `T#10ms` to `T#10s`. Default: `T#100ms`.
+- **TIMEOUT:** after this time without an answer, the client gives up the connection. A server that gets no orders for this long works with 0. Default: `T#1s`, or three cycles. It must be longer than two cycles.
+- **Limit:** 250 bytes for each server and direction, and at most 123 registers.
+
 ### Rules for all networks
 
-- **Names:** the names in front of the dots are those behind `CONFIGURATION`. A network has one controller, master or manager and up to 8 devices, slaves or nodes.
+- **Names:** the names in front of the dots are those behind `CONFIGURATION`. A network has one controller, master, manager or client and up to 8 devices, slaves, nodes or servers.
 - **Signals:** `BOOL`, numbers, `TIME` and enumerations. Both sides need the same type. For arrays, name one element: `buf[2]`.
 - **ONLINE:** TRUE while the partner is connected and its PLC is in RUN.
 - **If something fails:** with a lost connection, or if the partner is not in RUN, all received values become 0. A lost
@@ -413,12 +435,12 @@ END_NETWORK
 The telegrams have the real format, byte for byte. They exist only in the memory of the runtime; nothing reaches a network
 card, and real devices cannot be connected. Travel times are assumed values.
 
-| | PROFINET | EtherCAT | CANopen |
-|---|---|---|---|
-| Included | DCP, ARP, the connection by DCE/RPC, cyclic data (RT class 1), the alarm when the watchdog expires | Addressing, states INIT to OP, sync managers, FMMUs, watchdog, cyclic data by LRW, working counter | Arbitration, stuff bits, checksum, bus load, NMT, SDO, PDO with SYNC, heartbeat, emergency telegrams, monitoring of the confirmation |
-| Missing | Parameter records, diagnosis alarms, clock synchronization (IRT), neighbour detection (LLDP) | Mailbox (CoE), distributed clocks, ring wiring | Damaged telegrams and error counters, PDOs sent on change, SDOs with more than 4 bytes, electronic data sheets (EDS), CAN FD |
-| Simplified | Cyclic data starts only when the device is ready. Real stations already send it while they connect | A status byte in front of the signals says whether the PLC of the sender is in RUN. EtherCAT itself has nothing for this | If nobody confirms a telegram, the message appears once instead of endless repetitions. A STOP of the PLC is reported with the error code `0x6200` |
-| Vendor ID | `0xFFFF`, belongs to no manufacturer | `0xFFFFFFFF`, belongs to no manufacturer | `0`, belongs to no manufacturer |
+| | PROFINET | EtherCAT | CANopen | Modbus TCP |
+|---|---|---|---|---|
+| Included | DCP, ARP, the connection by DCE/RPC, cyclic data (RT class 1), the alarm when the watchdog expires | Addressing, states INIT to OP, sync managers, FMMUs, watchdog, cyclic data by LRW, working counter | Arbitration, stuff bits, checksum, bus load, NMT, SDO, PDO with SYNC, heartbeat, emergency telegrams, monitoring of the confirmation | ARP, TCP with handshake, sequence numbers, repetition and closing, functions 1 to 6, 15 and 16, refusals |
+| Missing | Parameter records, diagnosis alarms, clock synchronization (IRT), neighbour detection (LLDP) | Mailbox (CoE), distributed clocks, ring wiring | Damaged telegrams and error counters, PDOs sent on change, SDOs with more than 4 bytes, electronic data sheets (EDS), CAN FD | Your own addresses for signals, several clients, serial lines (RTU), congestion control of TCP |
+| Simplified | Cyclic data starts only when the device is ready. Real stations already send it while they connect | A status byte in front of the signals says whether the PLC of the sender is in RUN. EtherCAT itself has nothing for this | If nobody confirms a telegram, the message appears once instead of endless repetitions. A STOP of the PLC is reported with the error code `0x6200` | A server whose PLC is not in RUN refuses with `device failure`. The `TIMEOUT` in the server is usual, but not part of the standard |
+| Vendor ID | `0xFFFF`, belongs to no manufacturer | `0xFFFFFFFF`, belongs to no manufacturer | `0`, belongs to no manufacturer | Modbus has none |
 
 ## Signal viewer
 

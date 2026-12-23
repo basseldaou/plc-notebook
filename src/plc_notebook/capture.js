@@ -11,9 +11,10 @@ const KIND = { "PN-DCP": "dcp", "ARP": "arp", "PNIO-CM": "cm", "PNIO": "io", "PN
   "NMT": "dcp", "SDO": "cm", "PDO": "io", "SYNC": "io", "HB": "arp" };       // colours; EtherCAT has only one protocol, so there the kind of telegram counts
 // What the button for the cable does: [unplug, plug in]
 const CABLE = {
-  star: ["Simulates a broken cable. The connection is lost after the watchdog time", "The controller finds the device again by its name"],
-  chain: ["Simulates a broken cable. The slaves behind it are cut off, too", "The master finds the slave again and starts it"],
-  bus: ["Takes only this node off the bus. It counts as lost when its heartbeat is missing for twice the time", "The manager finds the node again, sets it up and starts it"] };
+  PROFINET: ["Simulates a broken cable. The connection is lost after the watchdog time", "The controller finds the device again by its name"],
+  ETHERCAT: ["Simulates a broken cable. The slaves behind it are cut off, too", "The master finds the slave again and starts it"],
+  CANOPEN: ["Takes only this node off the bus. It counts as lost when its heartbeat is missing for twice the time", "The manager finds the node again, sets it up and starts it"],
+  MODBUS: ["Simulates a broken cable. TCP repeats the last order until the TIMEOUT has passed", "The client opens a new connection to the server"] };
 const STATE = { wait: "Waiting", search: "Searching", connect: "Starting", data: "Data exchange", error: "Configuration error" };
 const WHAT = [["news", "Start and changes"], ["setup", "Only start and alarms"], ["all", "All telegrams"]];
 
@@ -87,7 +88,7 @@ function render({ model, el: root }) {
       plc(p, d);
       p.plugged = d.plugged;
       setText(p.plug, d.plugged ? "Unplug cable" : "Plug in cable");
-      p.plug.title = CABLE[state.shape][d.plugged ? 0 : 1];
+      p.plug.title = CABLE[state.protocol][d.plugged ? 0 : 1];
       p.line.className = `plcn-line ${d.state}${d.plugged ? "" : " cut"}`;
       setText(p.text, `${d.state === "data" && !d.online ? "Connected, a PLC is in STOP" : STATE[d.state]}${d.text ? ": " + d.text : ""}\n${d.detail}`);
       p.text.classList.toggle("bad", d.state === "error");
@@ -172,8 +173,9 @@ function render({ model, el: root }) {
       const id = `${path}/${f.n}`, label = el("button", { type: "button", className: "plcn-field" }, el("span", { textContent: f.n }), f.v ? el("b", { textContent: f.v }) : null);
       const item = el("li", {});
       if (f.sub.length) {
-        const more = el("details", { open: depth === 0 ? !shut.has(id) : shut.has(id) });      // the upper level is open, the others are closed
-        more.ontoggle = () => { if (more.open === (depth === 0)) shut.delete(id); else shut.add(id); };
+        const usual = depth === 0 && !f.fold, key = f.fold ? id + "/" : id;      // the upper level is open, unless something more important follows
+        const more = el("details", { open: usual !== shut.has(key) });
+        more.ontoggle = () => { if (more.open === usual) shut.delete(key); else shut.add(key); };
         more.append(el("summary", {}, label), tree(f.sub, id, depth + 1));
         item.append(more);
         label.onclick = ev => { ev.preventDefault(); mark(label, f, path.split("/").pop()); };

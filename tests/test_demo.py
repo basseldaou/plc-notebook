@@ -56,7 +56,14 @@ async def main():
             report[book["name"]]["online"] = all(d["online"] for d in net["devices"])
             browser.restart("16_canopen_station")
             browser.restart("17_canopen_pump")
-        if book["name"] not in ("01_conveyor", "11_profinet_filler", "13_ethercat_winder", "14_ethercat_unwinder", "16_canopen_station", "17_canopen_pump"):      # the next notebook needs these
+        if book["name"] == "21_modbus_battery":
+            await asyncio.sleep(1.5)
+            net = browser.Client("t").call("network", name="Energy")
+            report[book["name"]]["online"] = all(d["online"] for d in net["devices"])
+            browser.restart("19_modbus_home")
+            browser.restart("20_modbus_meter")
+        if book["name"] not in ("01_conveyor", "11_profinet_filler", "13_ethercat_winder", "14_ethercat_unwinder", "16_canopen_station", "17_canopen_pump",
+                                "19_modbus_home", "20_modbus_meter"):      # the next notebook needs these
             browser.restart(book["name"])
     report["left"] = [p["name"] for p in browser.Client("t").call("list")]
     print(json.dumps(report))
@@ -90,6 +97,7 @@ class DemoPage(unittest.TestCase):
         self.assertTrue(report["12_profinet_capper"]["online"])
         self.assertTrue(report["15_ethercat_rewinder"]["online"])
         self.assertTrue(report["18_canopen_tank"]["online"])
+        self.assertTrue(report["21_modbus_battery"]["online"])
         self.assertIn("T#3s", report["01_conveyor"]["html"])
 
 

@@ -118,6 +118,13 @@
 .plcd-axis-error { color: var(--plcd-red); font-weight: 600; min-height: 20px; }
 
 .plcd-motor { max-width: 300px; margin: 0 auto; }
+.plcd-energy { max-width: 520px; margin: 0 auto; }
+.plcd svg .energy-line { fill: none; stroke: var(--plcd-key); stroke-width: 8; stroke-linecap: round; }
+.plcd svg .energy-flow { fill: none; stroke: var(--plcd-dim); stroke-width: 5; stroke-dasharray: 12 16; stroke-linecap: round; }
+.plcd svg .energy-flow.s0 { stroke: var(--plcd-2); } .plcd svg .energy-flow.s2 { stroke: var(--plcd-3); } .plcd svg .energy-flow.s1 { stroke: var(--plcd-1); }
+.plcd svg .energy-icon path, .plcd svg .energy-icon rect { fill: none; stroke: var(--plcd-text); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.plcd svg .energy-icon .cap { fill: var(--plcd-text); } .plcd svg .energy-icon .energy-charge { fill: var(--plcd-3); stroke: none; } .plcd svg .energy-icon .energy-charge.low { fill: var(--plcd-red); }
+.plcd svg .energy-hub { fill: var(--plcd-card); stroke: var(--plcd-dim); stroke-width: 3; }
 .plcd svg .steel { fill: var(--plcd-key); stroke: var(--plcd-dim); stroke-width: 1.3; }
 .plcd svg .hole { fill: var(--plcd-bg); stroke: var(--plcd-dim); stroke-width: 1.3; }
 .plcd svg .blade { fill: var(--plcd-dim); opacity: .75; }

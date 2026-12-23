@@ -26,18 +26,29 @@ With CANopen, all nodes hang on one bus and have a number:
         ...
       END_NODE
     END_NETWORK
+
+With Modbus TCP, the client asks its servers one by one:
+
+    NETWORK House : MODBUS
+      CLIENT Home (CYCLE := T#100ms);
+      SERVER Meter (TIMEOUT := T#1s)
+        ...
+      END_SERVER
+    END_NETWORK
 """
 from .engine.parser import RESERVED
 from .layout import _Reader
 
-PROTOCOLS = {"PROFINET": ("CONTROLLER", "DEVICE"), "ETHERCAT": ("MASTER", "SLAVE"), "CANOPEN": ("MANAGER", "NODE")}
+PROTOCOLS = {"PROFINET": ("CONTROLLER", "DEVICE"), "ETHERCAT": ("MASTER", "SLAVE"), "CANOPEN": ("MANAGER", "NODE"), "MODBUS": ("CLIENT", "SERVER")}
 UPDATES = (1, 2, 4, 8, 16, 32, 64, 128, 256, 512)    # ms; PROFINET halves and doubles
 MAX_DEVICES = 8
 MAX_WATCHDOG = 5000                                  # ms; EtherCAT
+MAX_TIMEOUT = 60000                                  # ms; Modbus
 BITRATES = (50, 125, 250, 500, 800, 1000)            # kbit/s; CANopen
 # options of the head: {protocol: {name: (default, lowest, highest) in ms, or (default, possible numbers)}}
 HEAD = {"PROFINET": {}, "ETHERCAT": {"CYCLE": (10, 1, 100)},
-        "CANOPEN": {"BITRATE": (250, BITRATES), "CYCLE": (50, 5, 1000), "HEARTBEAT": (200, 50, 5000)}}
+        "CANOPEN": {"BITRATE": (250, BITRATES), "CYCLE": (50, 5, 1000), "HEARTBEAT": (200, 50, 5000)},
+        "MODBUS": {"CYCLE": (100, 10, 10000)}}
 
 
 def parse_network(toks, i):
@@ -112,7 +123,8 @@ def _device(r, net, targets, start, part):
         r.fail(f"{name} is already in this network", start)
     # signals: [from, to, line]; out = from the controller to the device
     ethercat, canopen = part == "SLAVE", part == "NODE"
-    d = dict(name=name, update=net.get("cycle", 16), watchdog=100 if ethercat else 3, line=start.line, out=[], into=[], online=[], alive=[])
+    modbus = part == "SERVER"
+    d = dict(name=name, update=net.get("cycle", 16), watchdog=100 if ethercat else max(1000, 3 * net["cycle"]) if modbus else 3, line=start.line, out=[], into=[], online=[], alive=[])
     if canopen:                                      # the manager is node 1
         used = {x["id"]: x["name"] for x in net["devices"]}
         d["id"] = next(k for k in range(2, 128) if k not in used)
@@ -129,6 +141,12 @@ def _device(r, net, targets, start, part):
                 if value.val in used:
                     r.fail(f"{used[value.val]} already has the ID {value.val}", value)
                 d["id"] = value.val
+            elif modbus:
+                if option.u != "TIMEOUT":
+                    r.fail(f"SERVER has no option {option.text}. Option: TIMEOUT", option)
+                if value.kind != "time" or not 1 <= value.val <= MAX_TIMEOUT:
+                    r.fail(f"TIMEOUT is a time up to T#{MAX_TIMEOUT // 1000}s", value)
+                d["watchdog"] = value.val
             elif option.u == "UPDATE" and not ethercat:
                 if value.kind != "time" or value.val not in UPDATES:
                     r.fail(f"UPDATE is one of T#1ms, T#2ms, T#4ms and so on up to T#{UPDATES[-1]}ms", value)
@@ -148,6 +166,8 @@ def _device(r, net, targets, start, part):
         r.expect(")")
     if ethercat and d["watchdog"] <= 2 * net["cycle"]:
         r.fail(f"The WATCHDOG of {name} must be longer than two cycles, here T#{2 * net['cycle']}ms", start)
+    if modbus and d["watchdog"] <= 2 * net["cycle"]:
+        r.fail(f"The TIMEOUT of {name} must be longer than two cycles, here T#{2 * net['cycle']}ms", start)
     own, partner = name.upper(), net["controller"].upper()
     while not r.take("END_" + part):
         t = r.t

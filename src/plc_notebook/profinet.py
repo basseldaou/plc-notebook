@@ -6,12 +6,11 @@ share no code, so an error in one shows up in the other.
 import struct
 import uuid
 
-from .wire import Reader, hexa, ip_text, mac_text, name_text, signal_fields, uuid_text
+from .wire import ARP, IP4, Reader, arp_fields, checksum, hexa, ip_text, mac_text, name_text, pad, signal_fields, uuid_text
 
-PN, IP4, ARP, VLAN = 0x8892, 0x0800, 0x0806, 0x8100
+PN, VLAN = 0x8892, 0x8100
 RPC_PORT = 0x8894
 IDENTIFY = bytes.fromhex("010ecf000000")             # multicast address of the DCP identify request
-BROADCAST = b"\xff" * 6
 VENDOR, DEVICE = 0xFFFF, 0x0001                      # nobody's number: these stations are simulated
 TICKS = 32                                           # the cycle counter counts 31.25 us
 MIN_DATA, MAX_DATA = 40, 1440
@@ -71,10 +70,6 @@ class Cyclic:
 
 
 # ── building ─────────────────────────────────────────────────────────────────
-def pad(frame):
-    return frame + bytes(max(0, 60 - len(frame)))
-
-
 def tagged(dst, src, priority, frame_id):
     return dst + src + struct.pack(">HHHH", VLAN, priority << 13, PN, frame_id)
 
@@ -108,25 +103,12 @@ def dcp_set_done(dst, src, xid):
     return _dcp(dst, src, SET_ID, 4, 1, xid, 0, [_option(5, 4, b"\x01\x02\x00")])
 
 
-def arp(dst, src, asks, src_ip, dst_ip):
-    return pad((BROADCAST if asks else dst) + src + struct.pack(">HHHBBH", ARP, 1, IP4, 6, 4, 1 if asks else 2)
-               + src + src_ip + (bytes(6) if asks else dst) + dst_ip)
-
-
-def _sum(data):
-    data += bytes(len(data) % 2)
-    total = sum(struct.unpack(f">{len(data) // 2}H", data))
-    while total >> 16:
-        total = (total & 0xFFFF) + (total >> 16)
-    return ~total & 0xFFFF
-
-
 def udp(dst, src, dst_ip, src_ip, dst_port, src_port, number, payload):
     n = 8 + len(payload)
     head = struct.pack(">HHHH", src_port, dst_port, n, 0)
-    check = _sum(src_ip + dst_ip + struct.pack(">HH", 17, n) + head + payload) or 0xFFFF
+    check = checksum(src_ip + dst_ip + struct.pack(">HH", 17, n) + head + payload) or 0xFFFF
     ip = struct.pack(">BBHHHBBH", 0x45, 0, 20 + n, number & 0xFFFF, 0, 64, 17, 0) + src_ip + dst_ip
-    ip = ip[:10] + struct.pack(">H", _sum(ip)) + ip[12:]
+    ip = ip[:10] + struct.pack(">H", checksum(ip)) + ip[12:]
     return pad(dst + src + struct.pack(">H", IP4) + ip + head[:6] + struct.pack(">H", check) + payload)
 
 
@@ -240,7 +222,7 @@ def _ethernet(r, cyclic, texts):
             kind = r.field("Type", 2, "What follows after the priority.", kinds)
         g["v"] = f"{mac_text(src)} → {mac_text(dst)}"
     if kind == ARP:
-        return _arp(r)
+        return arp_fields(r)
     if kind == IP4:
         return _ip(r)
     if kind != PN:
@@ -254,19 +236,6 @@ def _ethernet(r, cyclic, texts):
     if frame_id == ALARM_LOW:
         return _alarm(r)
     return _cyclic(r, frame_id, cyclic, texts)
-
-
-def _arp(r):
-    with r.group("ARP", "Finds the hardware address that belongs to an IP address."):
-        r.field("Hardware", 2, "", {1: "Ethernet"})
-        r.field("Protocol", 2, "", {IP4: "IPv4"})
-        r.field("Lengths", 2, "Length of a hardware address and of an IP address.", lambda v: f"{v >> 8} and {v & 255} bytes")
-        op = r.field("Operation", 2, "", {1: "request", 2: "reply"})
-        mac = r.bytes("Sender MAC", 6, mac_text)
-        ip = r.bytes("Sender IP", 4, ip_text)
-        r.bytes("Target MAC", 6, mac_text, "All zeros in a request: this is what the sender wants to know.")
-        target = r.bytes("Target IP", 4, ip_text)
-    return "ARP", f"Who has {ip_text(target)}? Tell {ip_text(ip)}" if op == 1 else f"{ip_text(ip)} is at {mac_text(mac)}"
 
 
 def _ip(r):

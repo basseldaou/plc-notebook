@@ -98,6 +98,12 @@
           "label": "&CANopen network",
           "name": "Line",
           "code": "// Run this in the notebook of the manager. PLC_1 and PLC_2 are the names behind CONFIGURATION\nNETWORK ${name} : CANOPEN\n  MANAGER PLC_1 (BITRATE := 250, CYCLE := T#50ms, HEARTBEAT := T#200ms);\n\n  NODE PLC_2 (ID := 2)\n    PLC_1.Command => PLC_2.Command;\n    PLC_2.Done    => PLC_1.Done;\n    // ONLINE     => PLC_1.Partner;       // TRUE while connected\n  END_NODE\nEND_NETWORK"
+        },
+        {
+          "id": "modbus",
+          "label": "Mo&dbus TCP network",
+          "name": "Line",
+          "code": "// Run this in the notebook of the client. PLC_1 and PLC_2 are the names behind CONFIGURATION\nNETWORK ${name} : MODBUS\n  CLIENT PLC_1 (CYCLE := T#100ms);\n\n  SERVER PLC_2 (TIMEOUT := T#1s)\n    PLC_1.Command => PLC_2.Command;\n    PLC_2.Done    => PLC_1.Done;\n    // ONLINE     => PLC_1.Partner;       // TRUE while connected\n  END_SERVER\nEND_NETWORK"
         }
       ],
       "items": {

@@ -38,12 +38,14 @@ KINDS = {
                   "AGITATOR := Speed, TEMPERATURE := Temp, HEATER := Heating, COOLER := Cooling, DRAIN := Drain);",
                   {"LEVEL": "signal", "MAX": "number", "UNIT": "text", "LABELS": "text", "AGITATOR": "signal", "TEMPERATURE": "signal",
                    "HEATER": "variable", "COOLER": "variable", "DRAIN": "variable"}, "BOOL", 5),
+    "ENERGY": Kind("ENERGY : Solar, Grid, Battery, House (LEVEL := Charge, MAX := 10, UNIT := 'kW');",
+                   {"LEVEL": "signal", "MAX": "number", "UNIT": "text"}, "number", 4),
     "PICKPLACE": Kind("PICKPLACE : X, Z (MIN := 0, MAX := 600, DEPTH := 120, SIZE := 40, PICK := PickX, BOXX := SlotX, "
                       "BOXZ := SlotZ, GRIPPER := Gripper, HELD := Holding, FEED := Feed, COUNT := InBox);",
                       {**_SCALE, "DEPTH": "number", "SIZE": "number", "PICK": "signal", "BOXX": "points", "BOXZ": "points",
                        "GRIPPER": "variable", "HELD": "variable", "FEED": "signal", "COUNT": "signal"}, "AXIS_REF", 2),
 }
-_REQUIRED = {"SLIDER": ("MIN", "MAX"), "AXES": ("MIN", "MAX"), "MIXER": ("LEVEL", "MAX"),
+_REQUIRED = {"SLIDER": ("MIN", "MAX"), "AXES": ("MIN", "MAX"), "MIXER": ("LEVEL", "MAX"), "ENERGY": ("LEVEL",),
              "PICKPLACE": ("MIN", "MAX", "DEPTH", "SIZE", "PICK", "BOXX", "BOXZ", "GRIPPER", "HELD", "COUNT")}
 MEMBERS = {
     "AXES": ("ActualPosition", "State", "SoftLimitEnable", "SoftLimitNegative", "SoftLimitPositive"),
@@ -199,7 +201,7 @@ def _element(r):
             r.fail(f"{word.u} needs {name}, for example {kind.example}", word)
     if "min" in o and "max" in o and o["min"] >= o["max"]:
         r.fail("MIN must be smaller than MAX", word)
-    if word.u in ("MOTOR", "CONVEYOR", "MIXER") and o.get("max", 1) <= 0:
+    if word.u in ("MOTOR", "CONVEYOR", "MIXER", "ENERGY") and o.get("max", 1) <= 0:
         r.fail("MAX must be greater than 0", word)
     if word.u == "RECIPES" and "edit" in o and any(e["versions"]):
         r.fail("With EDIT, the dashboard shows the newest version of every recipe. Leave out the version", word)
@@ -208,6 +210,8 @@ def _element(r):
         if len(labels) != len(e["names"]):
             r.fail(f"LABELS needs one text for each valve, for example {kind.example}", word)
         o["labels"] = labels
+    if word.u == "ENERGY" and len(e["names"]) != 4:
+        r.fail(f"ENERGY needs four powers: solar, grid, battery and house, for example {kind.example}", word)
     if word.u == "PICKPLACE":
         if len(e["names"]) != 2:
             r.fail("PICKPLACE needs two axes: the one to the side, then the one up and down", word)
@@ -221,5 +225,5 @@ def _element(r):
         r.fail("SECONDS must be greater than 0", word)
     if not 0 <= o.get("decimals", 0) <= 9 or o.get("decimals", 0) % 1:
         r.fail("DECIMALS is a whole number from 0 to 9", word)
-    e["text"] = e["text"] or ("" if word.u in ("AXES", "TREND", "CONVEYOR", "PICKPLACE", "MIXER") else "Recipe" if word.u == "RECIPES" else e["names"][0])
+    e["text"] = e["text"] or ("" if word.u in ("AXES", "TREND", "CONVEYOR", "PICKPLACE", "MIXER", "ENERGY") else "Recipe" if word.u == "RECIPES" else e["names"][0])
     return e

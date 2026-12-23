@@ -4,7 +4,7 @@ import uuid
 
 from . import profinet as pn
 from .network import Device, Network, NetworkError, Station
-from .wire import ip_text
+from .wire import arp, ip_text
 
 ABOUT = {
     "identify": "The controller calls into the network: \"Who has this name?\" It knows only the name of the device, no address. Without an answer it asks again every second.",
@@ -137,8 +137,8 @@ class ProfinetNetwork(Network):
             for key, there, pause, make in (
                     ("set_ip", True, 2, lambda: pn.dcp_set_ip(d.mac, c.mac, d.ip, xid + 1)),
                     ("set_done", False, 1, lambda: pn.dcp_set_done(c.mac, d.mac, xid + 1)),
-                    ("arp", True, 2, lambda: pn.arp(d.mac, c.mac, True, c.ip, d.ip)),
-                    ("arp_reply", False, 0.3, lambda: pn.arp(c.mac, d.mac, False, d.ip, c.ip)),
+                    ("arp", True, 2, lambda: arp(d.mac, c.mac, True, c.ip, d.ip)),
+                    ("arp_reply", False, 0.3, lambda: arp(c.mac, d.mac, False, d.ip, c.ip)),
                     ("connect", True, 1, lambda: call(True, ask, rel.connect())),
                     ("connected", False, 3, lambda: call(False, answer, rel.connected(d.mac))),
                     ("prm_end", True, 1, lambda: call(True, ask, rel.control(0x0110, 1))),

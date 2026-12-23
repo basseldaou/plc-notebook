@@ -8,7 +8,7 @@ import helpers  # noqa: F401
 from plc_notebook import profinet as pn
 from plc_notebook.project import CellError, Project, split_cell
 from plc_notebook.runtime import Runtime, RuntimeFault
-from plc_notebook.wire import Area
+from plc_notebook.wire import Area, arp, checksum
 
 FILLER = """TYPE E_Mode : (Idle, Busy); END_TYPE
 PROGRAM P VAR Go : BOOL := TRUE; Speed : REAL := 12.5; Pause : TIME := T#1s5ms; Mode : E_Mode := E_Mode.Busy; List : ARRAY[0..2] OF INT;
@@ -46,7 +46,7 @@ class Language(unittest.TestCase):
         for text, part in ((network(options="(UPDATE := T#10ms)"), "UPDATE is one of"), (network(options="(WATCHDOG := 1)"), "2 to 255"),
                            (network("Filler.a => Filler.b;"), "Both signals are in Filler"), (network("a => Capper.b;"), "Write the PLC in front"),
                            (network("Filler.a => Capper.b; Filler.c => capper.B;"), "already gets a value"), (network(""), "exchanges no signals"),
-                           (network().replace("PROFINET", "MODBUS"), "Unknown protocol"), (network().replace("CONTROLLER Filler;", ""), "CONTROLLER"),
+                           (network().replace("PROFINET", "BACNET"), "Unknown protocol"), (network().replace("CONTROLLER Filler;", ""), "CONTROLLER"),
                            (network().replace("END_DEVICE", ""), "DEVICE"), (network().replace("Capper", "Filler"), "already in this network")):
             with self.subTest(part), self.assertRaises(CellError) as e:
                 split_cell(text)
@@ -93,7 +93,7 @@ class Telegrams(unittest.TestCase):
             return pn.udp(self.b, self.a, ip, ip, 0x8894, 49152, 1, payload)
         cases = {"Identify request": pn.dcp_identify(self.a, "capper", 1), "Identify response": pn.dcp_identified(self.a, self.b, "capper", bytes(4), 1),
                  "Set request": pn.dcp_set_ip(self.b, self.a, ip, 2), "Set response, OK": pn.dcp_set_done(self.a, self.b, 2),
-                 "Who has": pn.arp(self.b, self.a, True, ip, ip), "is at": pn.arp(self.b, self.a, False, ip, ip),
+                 "Who has": arp(self.b, self.a, True, ip, ip), "is at": arp(self.b, self.a, False, ip, ip),
                  "Connect request": udp(rel.connect()), "Connect response": udp(rel.connected(self.b)),
                  "Control request, end of parameters": udp(rel.control(0x0110, 1)), "Control response, application ready": udp(rel.control(0x0112, 8, True)),
                  "watchdog expired": pn.abort(self.b, self.a), "RTC1": out.build(self.b, self.a, self.values, True, 5)}
@@ -108,8 +108,8 @@ class Telegrams(unittest.TestCase):
 
     def test_checksums(self):
         frame = pn.udp(self.b, self.a, bytes(4), bytes(4), 1, 2, 3, b"hello")
-        self.assertEqual(pn._sum(frame[14:34]), 0)
-        self.assertEqual(pn._sum(frame[26:34] + struct.pack(">HH", 17, 13) + frame[34:47]), 0)
+        self.assertEqual(checksum(frame[14:34]), 0)
+        self.assertEqual(checksum(frame[26:34] + struct.pack(">HH", 17, 13) + frame[34:47]), 0)
 
     def test_a_broken_telegram_is_no_error(self):
         frame = pn.dcp_identify(self.a, "capper", 1)

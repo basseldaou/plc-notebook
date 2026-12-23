@@ -132,7 +132,7 @@ class Exchange(Runs):
         self.until(lambda: self.values("Station", "A1", "A2") == [13.5, 13.5], "both answers")
         self.assertEqual(self.values("D2", "Go", "Speed", "Big", "On"), [True, 12.5, 3.0, True])
         self.ask("write", name="Station", items=[["Speed", "20.0"]])
-        self.until(lambda: self.values("Station", "A2") == [21.0], "new value")
+        self.until(lambda: self.values("Station", "A1", "A2") == [21.0, 21.0], "new value")
         news = [r[6] for r in self.rows("news")]
         self.assertIn("Station.Speed = 20", news)
         self.assertIn("D1.Act = 21", news)

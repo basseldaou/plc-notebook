@@ -173,7 +173,7 @@ function render({ model, el: root }) {
       });
       return label(e, "wide", input, out, unit(e));
     },
-    RECIPES: recipes, AXES: axes, STATES: states, TREND: trend, MOTOR: motor, CONVEYOR: conveyor, PICKPLACE: pickPlace, MIXER: mixer
+    RECIPES: recipes, AXES: axes, STATES: states, TREND: trend, MOTOR: motor, CONVEYOR: conveyor, PICKPLACE: pickPlace, MIXER: mixer, ENERGY: energy
   };
 
   // -- choose a recipe, see what would change, load it; with EDIT also make and change recipes --
@@ -542,6 +542,49 @@ function render({ model, el: root }) {
       if (pic.getAttribute("aria-label") !== `${e.text}: ${now}`) pic.setAttribute("aria-label", `${e.text}: ${now}`);
     });
     return el("figure", {}, el("figcaption", { textContent: e.text }), pic);
+  }
+
+  // -- a house with solar panels, grid and battery: the dashes run the way the power goes --
+  function energy(e) {
+    const { level, max = 10, unit: u = "kW" } = e.options, X = 210, Y = 150;
+    const pic = svg("svg", { viewBox: "0 0 420 300", class: "plcd-energy", role: "img" });
+    const icons = {
+      Solar: ["M-26,16L-17,-14H17L26,16z", "M-21.5,1H21.5M-9,-14L-12,16M9,-14L12,16", "M0,16V24M-12,24H12"],
+      Grid: ["M-14,26L-3,-26H3L14,26", "M-22,-12H22M-17,-1H17M-6,-12L9,3M6,-12L-9,3M-9,3L12,20M9,3L-12,20", "M-22,-12V-7M22,-12V-7"],
+      House: ["M-24,24V-4L0,-24L24,-4V24z", "M-6,24V8H6V24", "M-30,1L0,-24L30,1"]
+    };
+    // name, place of the picture, way to the middle, place of the text and how it is aligned
+    const parts = [["Solar", 210, 38, `M210,72V${Y}`, 256, 34, "start"], ["Grid", 46, 150, `M82,150H${X}`, 46, 204, "middle"],
+      ["Battery", 374, 150, `M338,150H${X}`, 374, 204, "middle"], ["House", 210, 256, `M210,222V${Y}`, 256, 252, "start"]].map(([name, x, y, d, tx, ty, anchor], k) => {
+      const flow = svg("path", { d, class: `energy-flow s${k}` }), value = svg("text", { x: tx, y: ty + 20, class: "pos", "text-anchor": anchor }), state = svg("text", { x: tx, y: ty + 37, class: "dim", "text-anchor": anchor });
+      const box = svg("g", { transform: `translate(${x},${y})`, class: "energy-icon" });
+      if (icons[name]) box.append(...icons[name].map(d => svg("path", { d })));
+      pic.append(svg("path", { d, class: "energy-line" }), flow, box, svg("text", { x: tx, y: ty, class: "dim", "text-anchor": anchor }, name), value, state);
+      return { name, flow, value, state, box, run: 0 };
+    });
+    const fill = svg("rect", { x: -17, width: 34, rx: 1.5, class: "energy-charge" }), charge = svg("text", { x: 374, y: 108, class: "name", "text-anchor": "middle" });
+    parts[2].box.append(svg("rect", { x: -7, y: -33, width: 14, height: 6, rx: 1, class: "cap" }), svg("rect", { x: -21, y: -27, width: 42, height: 58, rx: 4 }), fill);
+    pic.append(svg("circle", { cx: X, cy: Y, r: 9, class: "energy-hub" }), charge);
+    let before = null, told = 0;
+    frames.push((at, t) => {
+      const dt = before === null ? 0 : clamp(t - before, 0, 200) / 1000;
+      before = t;
+      const powers = parts.map((p, k) => at(e.refs[k]) ?? 0), small = max / 200;
+      parts.forEach((p, k) => {
+        const v = powers[k], on = Math.abs(v) > small, inward = k < 2 ? v > 0 : v < 0;       // battery and house: positive is outward
+        p.run = (p.run + (inward ? -1 : 1) * dt * (12 + 70 * Math.min(1, Math.abs(v) / max))) % 28;
+        p.flow.style.display = on ? "" : "none";
+        p.flow.setAttribute("stroke-dashoffset", p.run.toFixed(1));
+        setText(p.value, `${fixed(Math.abs(v), 1)} ${u}`);
+        setText(p.state, k === 1 ? on ? v > 0 ? "buying" : "selling" : "" : k === 2 ? on ? v > 0 ? "charging" : "discharging" : "idle" : "");
+      });
+      const part = clamp((at(level) ?? 0) / 100, 0, 1), h = 50 * part;
+      set(fill, { y: (27 - h).toFixed(1), height: h.toFixed(1) });
+      fill.classList.toggle("low", part < 0.15);
+      setText(charge, `${fixed(part * 100, 0)} %`);
+      if (t - told > 1000) { told = t; pic.setAttribute("aria-label", `${e.text || "Energy"}: ` + parts.map(p => `${p.name} ${p.value.textContent} ${p.state.textContent}`.trim()).join(", ") + `, battery at ${charge.textContent}`); }
+    });
+    return e.text ? el("figure", {}, el("figcaption", { textContent: e.text }), pic) : pic;
   }
 
   // -- a carton, seen from the side, in two layers: a gripper can be drawn between them --
