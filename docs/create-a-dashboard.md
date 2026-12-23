@@ -2,24 +2,7 @@
 
 This guide shows how to build an operator interface for a PLC program, step by step. You need about four cells.
 
-## Do I have to write JavaScript?
-
-**No.** You only write Structured Text and a `DASHBOARD` cell. The JavaScript files belong to the program itself:
-
-| File in `src/plc_notebook/` | Task |
-|---|---|
-| `layout.py` | Reads your `DASHBOARD` cell |
-| `dashboard.py` | Exchanges values between the PLC and the browser |
-| `dashboard.js`, `dashboard.css` | Draw the buttons, lamps and curves in the browser |
-
-A browser can only draw moving pictures with JavaScript, so these files are needed. You never open or change them to make a
-dashboard.
-
-```
-Your DASHBOARD cell  ->  dashboard.py  <->  PLC program
-                              |
-                        dashboard.js  ->  what you see and click
-```
+You only write Structured Text and a `DASHBOARD` cell. The [wiki](https://github.com/basseldaou/plc-notebook/wiki) explains the language and lists all elements.
 
 ## Part A: a motor with start and stop
 

@@ -122,7 +122,7 @@ PINS = {
     "StartMode": "How the slave gets onto the cam", "CamTableID": "Number from MC_CamTableSelect",
     "Linear": "TRUE: straight lines between the points", "Status": "The drive is on", "Valid": "The outputs are valid",
     "Done": "Finished", "Busy": "Working", "Active": "Controls the axis now", "Enabled": "The override is in effect",
-    "CommandAborted": "Another command took over", "Error": "The command failed", "ErrorID": "Reason, see README",
+    "CommandAborted": "Another command took over", "Error": "The command failed", "ErrorID": "Reason as a number",
     "InVelocity": "Velocity reached", "InGear": "The ratio is reached", "InSync": "The slave is on the cam",
     "EndOfProfile": "TRUE at the end of the cam", "AxisErrorID": "Axis error, 0 = none",
     "Modulo": "Length of one turn, 0 = linear axis", "MaxVelocity": "Limit in u/s", "MaxAcceleration": "Limit in u/s²",

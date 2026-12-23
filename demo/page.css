@@ -10,7 +10,7 @@ a { color: var(--accent); }
 .top { display: flex; gap: 20px; align-items: flex-start; justify-content: space-between; padding: 24px 0 14px; }
 .top h1 { font-size: 28px; line-height: 1.2; margin: 0 0 6px; text-wrap: balance; }
 .top p { margin: 0; max-width: 66ch; color: var(--dim); }
-.top button, .bar button, .cell button, .stage .hint button, .add-end, dialog button, #guide button, .control { font: 14px/1.2 system-ui, sans-serif; color: var(--text); background: var(--field); border: 1px solid var(--line); border-radius: 4px; padding: 7px 12px; }
+.top button, .top .wiki, .bar button, .cell button, .stage .hint button, .add-end, dialog button, #guide button, .control { font: 14px/1.2 system-ui, sans-serif; color: var(--text); background: var(--field); border: 1px solid var(--line); border-radius: 4px; padding: 7px 12px; }
 .top button, .bar button, .cell button, .add-end, dialog button, #guide button { cursor: pointer; }
 button:disabled { cursor: default !important; opacity: .5; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -21,6 +21,7 @@ button:disabled { cursor: default !important; opacity: .5; }
 .bar .primary, .top .primary, dialog .primary, #guide .primary { background: #1f6fc9; border-color: #1f6fc9; color: #fff; font-weight: 600; }
 #status { color: var(--dim); font-size: 14px; }
 #status.bad { color: var(--bad); }
+.top > .wiki { margin-left: auto; text-decoration: none; display: inline-flex; align-items: center; } @media (max-width: 760px) { .top { gap: 8px; } .top > .wiki { box-sizing: border-box; min-height: 40px; font-size: 16px; } }
 .top .new { margin-top: 10px; color: var(--text); }
 .stage { scroll-margin-top: 60px; margin: 12px 0 26px; } .stage > .out { min-height: 460px; }
 .stage .hint { margin: 0; padding: 8px 12px; border-left: 4px solid var(--accent); background: var(--field); } .wait { color: var(--dim); }

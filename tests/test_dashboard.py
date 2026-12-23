@@ -163,6 +163,11 @@ class Operation(unittest.TestCase):
             await asyncio.sleep(0.2)
             for m in messages:
                 b._on_message(None, dict(m, element=0, view="v"), [])
+            edits = sum(m["type"] == "edit" for m in messages)
+            for _ in range(100):                                     # a busy computer needs longer
+                await asyncio.sleep(0.05)
+                if sum(m["type"] == "edited" for m in sent) >= edits:
+                    break
             await asyncio.sleep(0.5)
             b.close()
             return b

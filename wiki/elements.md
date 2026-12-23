@@ -1,0 +1,115 @@
+# List of elements
+Everything you can put on a dashboard, with all options.
+
+Every line has the form `ELEMENT 'Text' : Variable (OPTION := value);`
+
+## Operate
+
+| Element | Variable | What it does | Options |
+|---|---|---|---|
+| `BUTTON` | `BOOL` | TRUE while it is pressed | `COLOR`, `ENABLE` |
+| `SWITCH` | `BOOL` | Switches between TRUE and FALSE | `ENABLE` |
+| `INPUT` | any single value | A field. Enter writes the value | `MIN`, `MAX`, `UNIT`, `ENABLE` |
+| `SLIDER` | number | Writes while you move it | `MIN` and `MAX` (both needed), `UNIT`, `ENABLE` |
+
+## Show
+
+| Element | Variable | What it shows | Options |
+|---|---|---|---|
+| `LAMP` | `BOOL` | Lights up at TRUE | `COLOR` |
+| `VALUE` | any single value | The present value | `UNIT`, `DECIMALS` |
+| `TREND` | 1 to 3 numbers | Curves over the last seconds | `SECONDS` (normally 10), `MIN`, `MAX`, `UNIT` |
+
+## Pictures of machines
+
+| Element | Variable | What it shows |
+|---|---|---|
+| `MOTOR` | `BOOL`, or the speed | A motor that turns |
+| `CONVEYOR` | `BOOL` of the belt motor | A belt with bottles and a box |
+| `MIXER` | 1 to 5 `BOOL`, the inlet valves | A mixing tank with pipes and agitator |
+| `ENERGY` | 4 numbers | Power between solar panels, grid, battery and house |
+| `AXES` | 1 to 4 axes | Moving axes on a scale |
+| `STATES` | an axis | The state diagram of the axis |
+| `PICKPLACE` | 2 axes | A gantry with a gripper that packs a box |
+| `RECIPES` | names of recipes | Choose, load and change [recipes](recipes) |
+
+## Options that many elements have
+
+| Option | Meaning |
+|---|---|
+| `COLOR` | `GREEN`, `RED`, `YELLOW`, `BLUE` or `GRAY` |
+| `UNIT` | Text behind the value, for example `'mm'` |
+| `MIN`, `MAX` | Limits of an input or a scale |
+| `ENABLE` | Name of a `BOOL` variable. While it is FALSE, the element is grey |
+| `DECIMALS` | Number of decimals, 0 to 9 |
+| `EDIT` | Only for `RECIPES`: name of a `BOOL` variable. While it is TRUE, recipes can be changed |
+
+## MOTOR
+
+`MOTOR 'Drive' : Motor (SPEED := Speed, MAX := 100, UNIT := '%');`
+
+| Option | Meaning |
+|---|---|
+| `SPEED` | Variable with the actual speed |
+| `MAX` | Speed at 100 %, normally 100 |
+| `UNIT` | Unit of the speed |
+
+## CONVEYOR
+
+`CONVEYOR 'Line' : Motor (POSITION := Bottle, COUNT := Bottles, MAX := 6);`
+
+| Option | Meaning |
+|---|---|
+| `POSITION` | Place of the bottle on the belt, 0 to 100 |
+| `COUNT` with `MAX` | Bottles in the box, and how many fill it |
+
+![Conveyor with bottles, photo-eye and box](img/conveyor.png)
+
+## MIXER
+
+`MIXER 'Plant' : WaterValve, SoapValve (LEVEL := Level, MAX := 1000, UNIT := 'kg', LABELS := 'Water, Soap');`
+
+| Option | Meaning |
+|---|---|
+| `LEVEL` and `MAX` | Contents of the tank, and when it is full. Both needed |
+| `LABELS` | Names of the valves in one text, with commas |
+| `AGITATOR` | Speed of the agitator in rpm |
+| `TEMPERATURE` | Temperature in °C |
+| `HEATER`, `COOLER`, `DRAIN` | `BOOL` variables |
+
+![Mixing plant with four tanks for the ingredients, a mixer and recipes](img/plant.png)
+
+## ENERGY
+
+`ENERGY : Solar, Grid, Battery, House (LEVEL := Charge, MAX := 10, UNIT := 'kW');`
+
+The four powers stand in this order. Positive means: the sun gives, power is bought, the battery is charged, the house consumes. `LEVEL` is the charge of the battery in % and is needed. `MAX` is the highest power, normally 10.
+
+![Power flow between solar panels, grid, battery and house](img/energy.png)
+
+## AXES
+
+`AXES 'Machine' : X (MIN := 0, MAX := 500, UNIT := 'mm', TARGET := Target);`
+
+`MIN` and `MAX` are needed. If there is only one axis, you can also add marks: `TARGET` and `HOME` (number variables) and `POINTS` (a list of numbers, shown as P1, P2 and so on). If two axes move in sync, a beam joins them.
+
+## PICKPLACE
+
+The first axis goes to the side, the second one up and down. All options except `FEED` are needed.
+
+| Option | Meaning |
+|---|---|
+| `MIN`, `MAX` | Travel of the first axis |
+| `DEPTH` | Position of the second axis at the table. 0 is up |
+| `SIZE` | Size of a part |
+| `PICK` | Position of the end of the belt |
+| `BOXX`, `BOXZ` | Lists with the places in the box |
+| `GRIPPER`, `HELD` | `BOOL`: gripper closed, part held |
+| `COUNT` | Parts in the box |
+| `FEED` | Way of the next part on the belt in % |
+
+The example [Pick and place](start:pick-and-place) uses all of them.
+
+## A screen for another PLC
+
+`DASHBOARD 'Second screen' ON Line1` shows the variables of the PLC with the name `Line1`, whichever tab it belongs to.

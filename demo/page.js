@@ -8,6 +8,7 @@ const PANEL = { Run: "Starts the PLC. It repeats the program in every cycle.", S
   Step: "Runs exactly one cycle, to follow the program slowly.", Reset: "Sets all variables back to their first values.",
   Write: "Writes the value into the variable at the left." };
 const modules = {};                      // widget file -> its module
+const slug = title => title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");      // as in wiki.py
 let open = null, active = null, busy = Promise.resolve(), nextCell = 0;
 
 /** The virtual PLC. It runs in a worker, beside the page. */
@@ -118,7 +119,8 @@ function fillBook(book) {
   up.onclick = () => book.stage.scrollIntoView({ block: "start" });
   main.out.replaceWith(main.text, up);
   main.out.append(el("p", { className: "wait", textContent: "Starting the machine…" }));
-  book.stage.append(el("p", { className: "hint", innerHTML: `<b>Try it:</b> ${inline(book.data.hint)}` }), main.out);
+  book.stage.append(el("p", { className: "hint", innerHTML: `<b>Try it:</b> ${inline(book.data.hint)}` },
+    " ", el("a", { href: book.data.wiki, target: "plc-wiki", textContent: "Read more in the wiki" })), main.out);
   const add = el("button", { type: "button", className: "add-end", textContent: "+ Add a cell for your own code" });
   add.onclick = () => addCell(null);
   book.node.replaceChildren(...nodes, add);
@@ -317,7 +319,7 @@ function onPython(text) {
 
 // -- page -----------------------------------------------------------------------------------
 for (const b of data.notebooks) {
-  const book = { data: b, node: el("article", { hidden: true }), tab: el("button", { type: "button", textContent: b.title, title: b.tip, onclick: () => show(b.name) }) };
+  const book = { data: b, node: el("article", { hidden: true }), tab: el("button", { type: "button", textContent: b.title, title: b.tip, onclick: () => { show(b.name); history.replaceState(null, "", "#" + slug(b.title)); } }) };
   books.set(b.name, book);
   $("tabs").append(book.tab);
   $("books").append(book.node);
@@ -439,7 +441,7 @@ const TOUR = [
   [() => $("all"), "**Run all** runs every cell of the example again, from top to bottom. **Start over** brings back the original."],
   [() => $("add"), "**Add cell** gives you an empty cell for your own code. **Template** fills it with a ready-made pattern."],
   [() => $("tabs"), "**Every tab is another machine:** a conveyor, two axes that move together, a gripper and more. **Try it yourself** is your playground."],
-  [() => $("what"), "**Help** explains every button. You can also rest the mouse on anything to see what it does. Have fun!"]
+  [() => $("what"), "**Help** explains every button, and the **Wiki** at the top explains everything else step by step. Have fun!"]
 ];
 let stop = -1;
 function moveRing() {
@@ -475,8 +477,9 @@ function theme(dark) {
   document.body.dataset.jpThemeLight = String(!dark);
   $("theme").textContent = dark ? "Light" : "Dark";
 }
-theme(matchMedia("(prefers-color-scheme: dark)").matches);
-$("theme").onclick = () => theme(document.body.dataset.jpThemeLight === "true");
+const remember = v => { try { if (v) localStorage.setItem("plc-theme", v); return localStorage.getItem("plc-theme"); } catch { return null; } };
+theme((remember() ?? (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light")) === "dark");
+$("theme").onclick = () => { const dark = document.body.dataset.jpThemeLight === "true"; theme(dark); remember(dark ? "dark" : "light"); };
 
 async function ready() {
   document.querySelectorAll("button:disabled").forEach(b => { if (b.matches(".run-cell, #all, #restart")) b.disabled = false; });
@@ -490,5 +493,15 @@ async function ready() {
   if (open !== book) begin(open);
 }
 
+/** A link such as #one-axis opens that example. */
+function followLink() {
+  const name = decodeURIComponent(location.hash.slice(1)), book = [...books.values()].find(b => slug(b.data.title) === name);
+  if (!book || book === open) return;
+  show(book.data.name);
+  book.tab.scrollIntoView({ block: "nearest", inline: "center" });
+}
+addEventListener("hashchange", followLink);
+
 show(data.notebooks[0].name);
 drawFirstPicture();
+followLink();

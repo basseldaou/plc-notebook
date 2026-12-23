@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>plc-notebook demo: a virtual PLC in your browser</title>
+<title>A virtual PLC in your browser</title>
 <meta name="description" content="Write IEC 61131-3 Structured Text, run it on a virtual PLC and operate it with a dashboard. No installation.">
 <meta name="sources" content="/*DIGEST*/">
 <link rel="icon" href="data:,">
@@ -16,9 +16,10 @@
 <header class="top">
   <div>
     <h1>A virtual PLC in your browser</h1>
-    <p>This is <a href="https://github.com/basseldaou/plc-notebook">plc-notebook</a> without Jupyter: write Structured Text, run it, watch every signal and operate the machine. Nothing to install.</p>
-    <p class="new">New here? <button type="button" id="tour" class="primary" data-tip="Shows the page in six short steps.">Take the 1-minute tour</button></p>
+    <p>Write Structured Text, run it, watch every signal and operate the machine. Nothing to install.</p>
+    <p class="new">New here? <button type="button" id="tour" class="primary" data-tip="Shows the page in six short steps.">Take the 1-minute tour</button> or read the <a href="https://github.com/basseldaou/plc-notebook/wiki/First-steps" target="plc-wiki">first steps</a>.</p>
   </div>
+  <a class="wiki" href="https://github.com/basseldaou/plc-notebook/wiki" target="plc-wiki" data-tip="Explains everything: the language, dashboards, motion, networks and messages.">Wiki</a>
   <button type="button" id="theme" data-tip="Changes between a light and a dark page.">Dark</button>
 </header>
 <nav id="tabs" aria-label="Example notebooks"></nav>
@@ -33,12 +34,12 @@
 </div>
 <main id="books"></main>
 <div id="tip" role="tooltip" hidden></div>
-<dialog id="help" aria-labelledby="help-title"><h2 id="help-title">What is what?</h2><dl></dl><form method="dialog"><button type="submit" class="primary">Close</button></form></dialog>
+<dialog id="help" aria-labelledby="help-title"><h2 id="help-title">What is what?</h2><p>The <a href="https://github.com/basseldaou/plc-notebook/wiki" target="plc-wiki">wiki</a> explains everything step by step. For error messages, see <a href="https://github.com/basseldaou/plc-notebook/wiki/Messages-and-help" target="plc-wiki">Messages and help</a>.</p><dl></dl><form method="dialog"><button type="submit" class="primary">Close</button></form></dialog>
 <div id="ring" hidden></div>
 <section id="guide" role="dialog" aria-label="Tour" hidden><p></p><div><span></span><button type="button" id="back">Back</button><button type="button" id="next" class="primary">Next</button><button type="button" id="end">Close</button></div></section>
 <footer>
-  <p>The page runs the same PLC, dashboard and signal viewer as the Jupyter version. Your code stays in this browser and is not saved. For simulation, training and testing only, not for controlling a machine.</p>
-  <p>Copyright (C) 2026 Bassel Daou. Licence: <a href="https://github.com/basseldaou/plc-notebook/blob/main/LICENSE">AGPL-3.0</a>, without any warranty. <a href="https://github.com/basseldaou/plc-notebook">Source code and installation</a>. Python in the browser by <a href="https://pyodide.org">Pyodide</a>. Contains parts of the Python library, Copyright (C) Python Software Foundation, under the <a href="https://docs.python.org/3.13/license.html">PSF licence</a>.</p>
+  <p>Your code stays in this browser and is not saved. For simulation, training and testing only, not for controlling a machine.</p>
+  <details><summary>Legal notices</summary><p>Copyright (C) 2026 Bassel Daou. Licence: <a href="https://www.gnu.org/licenses/agpl-3.0.html">GNU AGPL 3.0</a>, without any warranty. Uses <a href="https://pyodide.org">Pyodide</a> (<a href="https://www.mozilla.org/MPL/2.0/">MPL 2.0</a>). Contains parts of the Python library, Copyright (C) Python Software Foundation, under the <a href="https://docs.python.org/3.13/license.html">PSF licence</a>.</p></details>
 </footer>
 <script type="application/json" id="data">/*DATA*/</script>
 <script>

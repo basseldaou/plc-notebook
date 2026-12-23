@@ -24,6 +24,9 @@ import zipfile
 from pathlib import Path
 
 DEMO = Path(__file__).resolve().parent
+sys.path.insert(0, str(DEMO))
+import wiki  # noqa: E402
+
 ROOT = DEMO.parent
 PACKAGE = ROOT / "src" / "plc_notebook"
 DOCS = ROOT / "docs"
@@ -91,6 +94,18 @@ NEEDS = {"02_operator": ["01_conveyor"], "11_profinet_filler": ["12_profinet_cap
          "19_modbus_home": ["20_modbus_meter", "21_modbus_battery"]}
 
 
+# The page of the wiki that belongs to an example.
+WIKI = {"motor": "dashboard", "sandbox": "first-steps#change-a-program", "01_conveyor": "how-a-plc-works",
+        "02_operator": "commands#connect-to-another-plc", "03_interfaces": "blocks#interfaces-methods-and-properties",
+        "04_motion_single_axis": "motion", "05_motion_blending": "motion#two-moves-without-a-stop",
+        "06_motion_gear_and_cam": "motion#axes-that-follow-each-other", "07_motion_pick_and_place": "elements#pickplace",
+        "08_motion_dashboard": "motion#axes-that-follow-each-other", "10_shampoo_plant": "recipes",
+        "11_profinet_filler": "profinet", "12_profinet_capper": "profinet", "13_ethercat_winder": "ethercat",
+        "14_ethercat_unwinder": "ethercat", "15_ethercat_rewinder": "ethercat", "16_canopen_station": "canopen",
+        "17_canopen_pump": "canopen", "18_canopen_tank": "canopen", "19_modbus_home": "modbus", "20_modbus_meter": "modbus",
+        "21_modbus_battery": "modbus"}
+
+
 def read(path):
     return path.read_text(encoding="utf-8")
 
@@ -142,7 +157,7 @@ def notebooks():
     """stage: the cell whose dashboard stands at the top. needs: the notebooks that must run before."""
     def book(name, title, tip, hint, cells, **more):
         stage = max(i for i, c in enumerate(cells) if c["type"] == "code" and "END_DASHBOARD" in c["source"])
-        return dict(name=name, title=title, tip=tip, hint=hint, cells=cells, stage=stage, **more)
+        return dict(name=name, title=title, tip=tip, hint=hint, cells=cells, stage=stage, wiki=wiki.url(WIKI[name], None), **more)
     out = [book("motor", "Motor", "Start a motor and set its speed.", "Press **Start**. Then move the slider: the motor follows.",
                 motor_notebook(), order=[3, 4, 1, 6, 8]),
            book("sandbox", "Try it yourself", "An example to change, and room for your own cells.",

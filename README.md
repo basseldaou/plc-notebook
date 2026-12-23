@@ -13,6 +13,7 @@ IEC 61131-3 Structured Text directly in a notebook, without PLC hardware and wit
 **For simulation, training and testing only.** Do not use it to control a real machine.
 
 **[Try it in your browser](https://basseldaou.github.io/plc-notebook/)**, without Jupyter and without installing anything.
+The **[wiki](https://github.com/basseldaou/plc-notebook/wiki)** explains everything for users, step by step.
 It also works on a phone. To keep a copy, download the single file
 [docs/plc-notebook-demo.html](docs/plc-notebook-demo.html) and open it with a double click. It needs an internet
 connection to load Python for the browser.
@@ -503,6 +504,9 @@ After a change to the package, the notebooks or `demo/`, build the demo page aga
 ```
 uv run --no-project --python 3.13 demo/build.py
 ```
+
+The texts of the wiki are in `wiki/`. Clone `https://github.com/basseldaou/plc-notebook.wiki.git`, write the pages into it
+with `python demo/wiki.py FOLDER`, then commit and push the clone.
 
 
 To run your own `.st` programs in the tests as well, set `PLC_NOTEBOOK_ST_FILES` to their folder.
