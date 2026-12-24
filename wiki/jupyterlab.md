@@ -12,7 +12,7 @@ Everything in this wiki works in the browser. There is also an edition for **Jup
 | Recipes are kept | until you reload the page | yes, with versions |
 | Files as many as you like | no, fixed tabs | yes |
 
-To start, open a notebook and choose **PLC (Structured Text)** in the upper right corner. Run a cell with Shift+Enter, or all cells with *Run > Run All Cells*. The examples are the notebooks with the numbers 01 to 21.
+To start, open a notebook and choose **PLC (Structured Text)** in the upper right corner. Run a cell with Shift+Enter, or all cells with *Run > Run All Cells*. The examples are the notebooks with the numbers 01 to 22.
 
 ## Menus and keys
 

@@ -59,4 +59,4 @@ Nearly every grey field with code in this wiki works. Copy it with the symbol in
 
 ## On a phone
 
-The page works on phones and tablets. Swipe the row of tabs sideways to see all of them. For writing longer programs, a keyboard is more comfortable.
+The page works on phones and tablets. Swipe a row of tabs sideways to see all of them. For writing longer programs, a keyboard is more comfortable.

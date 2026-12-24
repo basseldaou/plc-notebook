@@ -26,6 +26,7 @@ What each tab shows, how to operate it, and what you can learn from it.
 | Example | What it shows | Try this |
 |---|---|---|
 | [Shampoo plant](start:shampoo-plant) | A mixing plant with recipes | Make your own recipe with **New…** |
+| [AI Data Center](start:ai-data-center) | Cooling and power of AI computers, see [its own page](ai-data-center) | Let a pump fail, then the grid |
 | [PROFINET](start:profinet) | Filler and capper | Unplug the cable while it runs |
 | [EtherCAT](start:ethercat) | Winder with two drives | Unplug the first drive, then the second one |
 | [CANopen](start:canopen) | Pump and tank on one bus | Unplug the tank while the pump runs |

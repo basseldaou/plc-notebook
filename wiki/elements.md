@@ -28,6 +28,7 @@ Every line has the form `ELEMENT 'Text' : Variable (OPTION := value);`
 | `CONVEYOR` | `BOOL` of the belt motor | A belt with bottles and a box |
 | `MIXER` | 1 to 5 `BOOL`, the inlet valves | A mixing tank with pipes and agitator |
 | `ENERGY` | 4 numbers | Power between solar panels, grid, battery and house |
+| `COOLING` | 2 numbers, the speeds of two pumps | A hall of computers with its water cooling |
 | `AXES` | 1 to 4 axes | Moving axes on a scale |
 | `STATES` | an axis | The state diagram of the axis |
 | `PICKPLACE` | 2 axes | A gantry with a gripper that packs a box |
@@ -86,6 +87,29 @@ Every line has the form `ELEMENT 'Text' : Variable (OPTION := value);`
 The four powers stand in this order. Positive means: the sun gives, power is bought, the battery is charged, the house consumes. `LEVEL` is the charge of the battery in % and is needed. `MAX` is the highest power, normally 10.
 
 ![Power flow between solar panels, grid, battery and house](img/energy.png)
+
+| Option | Meaning |
+|---|---|
+| `LABELS` | Other names, in one text with commas: `'Generator, Grid, Battery, Computers'`. The names `Generator` and `Computers` also change the picture |
+| `FAILED` | `BOOL` variable. While it is TRUE, the grid is crossed out |
+
+## COOLING
+
+`COOLING : Pump1, Pump2 (CHIP := Chip, COLD := Cold, WARM := Warm, FLOW := Flow, MAX := 1600);`
+
+The speeds of the two pumps are given in %. `CHIP`, `COLD`, `WARM`, `FLOW` and `MAX` are needed.
+
+| Option | Meaning |
+|---|---|
+| `CHIP` | Temperature of the chips in °C |
+| `HOT` | From this temperature on, the computers are shown in red. Normally 80 |
+| `COLD`, `WARM` | Temperature of the water to the computers and back, in °C |
+| `FLOW` and `MAX` | Water in l/min, and the highest value |
+| `FAN` | Speed of the fans outside in % |
+| `LOAD` | How much the computers work in %. More lights blink |
+| `FAULT1`, `FAULT2` | `BOOL` variables: the pump has failed |
+
+![Hall with computers, two pumps and fans, and the power supply](img/ai-data-center.png)
 
 ## AXES
 

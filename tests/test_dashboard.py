@@ -238,6 +238,23 @@ class Operation(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeFault, "On must be a number"):
             asyncio.run(build("ENERGY : Speed, Speed, Speed, On (LEVEL := Speed);"))
 
+        e = asyncio.run(build("ENERGY : Speed, Speed, Speed, Speed (LEVEL := Speed, LABELS := 'Generator, Grid, Battery, Computers', FAILED := On);")).elements[0]
+        self.assertEqual((e["options"]["labels"][3], e["options"]["failed"] != e["options"]["level"]), ("Computers", True))
+        with self.assertRaisesRegex(CellError, "needs four texts"):
+            layout("ENERGY : a, b, c, d (LEVEL := e, LABELS := 'x, y');")
+
+    def test_cooling_gets_its_signals(self):
+        async def build(line):
+            return Dashboard(self.client, self.plc, layout(line))
+        body = "COOLING : Speed, Speed (CHIP := Speed, COLD := Speed, WARM := Speed, FLOW := Speed, MAX := 9, FAULT2 := On);"
+        e = asyncio.run(build(body)).elements[0]
+        self.assertEqual((e["refs"][0], e["options"]["chip"], e["options"]["max"]), (e["refs"][1], e["refs"][0], 9))
+        self.assertNotEqual(e["options"]["fault2"], e["refs"][0])
+        for wrong, text in ((body.replace("Speed, Speed (", "Speed ("), "needs the speeds of two pumps"), (body.replace("CHIP := Speed, ", ""), "needs CHIP"),
+                            (body.replace("MAX := 9", "MAX := 0"), "MAX must be greater")):
+            with self.subTest(wrong), self.assertRaisesRegex(CellError, text):
+                layout(wrong)
+
     def test_axis_marks_get_their_signals(self):
         async def build():
             return Dashboard(self.client, self.plc, layout(

@@ -173,7 +173,7 @@ function render({ model, el: root }) {
       });
       return label(e, "wide", input, out, unit(e));
     },
-    RECIPES: recipes, AXES: axes, STATES: states, TREND: trend, MOTOR: motor, CONVEYOR: conveyor, PICKPLACE: pickPlace, MIXER: mixer, ENERGY: energy
+    RECIPES: recipes, AXES: axes, STATES: states, TREND: trend, MOTOR: motor, CONVEYOR: conveyor, PICKPLACE: pickPlace, MIXER: mixer, ENERGY: energy, COOLING: cooling
   };
 
   // -- choose a recipe, see what would change, load it; with EDIT also make and change recipes --
@@ -544,31 +544,37 @@ function render({ model, el: root }) {
     return el("figure", {}, el("figcaption", { textContent: e.text }), pic);
   }
 
-  // -- a house with solar panels, grid and battery: the dashes run the way the power goes --
+  // -- solar panels or a generator, grid, battery, and what needs the power: the dashes run the way the power goes --
   function energy(e) {
-    const { level, max = 10, unit: u = "kW" } = e.options, X = 210, Y = 150;
+    const { level, max = 10, unit: u = "kW", labels = ["Solar", "Grid", "Battery", "House"], failed } = e.options, X = 210, Y = 150;
     const pic = svg("svg", { viewBox: "0 0 420 300", class: "plcd-energy", role: "img" });
     const icons = {
       Solar: ["M-26,16L-17,-14H17L26,16z", "M-21.5,1H21.5M-9,-14L-12,16M9,-14L12,16", "M0,16V24M-12,24H12"],
       Grid: ["M-14,26L-3,-26H3L14,26", "M-22,-12H22M-17,-1H17M-6,-12L9,3M6,-12L-9,3M-9,3L12,20M9,3L-12,20", "M-22,-12V-7M22,-12V-7"],
+      Generator: ["M-30,-16H12V18H-30z", "M12,-9H28V18H12M-22,-16V-24H-14V-16", "M-24,24V18M22,24V18M-9,-10L-15,2H-6L-10,12"],
+      Computers: ["M-28,-24H-12V24H-28zM-8,-24H8V24H-8zM12,-24H28V24H12z", "M-24,-15H-16M-24,-7H-16M-24,1H-16M-4,-15H4M-4,-7H4M-4,1H4M16,-15H24M16,-7H24M16,1H24"],
       House: ["M-24,24V-4L0,-24L24,-4V24z", "M-6,24V8H6V24", "M-30,1L0,-24L30,1"]
     };
     // name, place of the picture, way to the middle, place of the text and how it is aligned
     const parts = [["Solar", 210, 38, `M210,72V${Y}`, 256, 34, "start"], ["Grid", 46, 150, `M82,150H${X}`, 46, 204, "middle"],
-      ["Battery", 374, 150, `M338,150H${X}`, 374, 204, "middle"], ["House", 210, 256, `M210,222V${Y}`, 256, 252, "start"]].map(([name, x, y, d, tx, ty, anchor], k) => {
+      ["Battery", 374, 150, `M338,150H${X}`, 374, 204, "middle"], ["House", 210, 256, `M210,222V${Y}`, 256, 252, "start"]].map(([usual, x, y, d, tx, ty, anchor], k) => {
+      const name = labels[k], picture = icons[k !== 2 && name in icons ? name : usual];
       const flow = svg("path", { d, class: `energy-flow s${k}` }), value = svg("text", { x: tx, y: ty + 20, class: "pos", "text-anchor": anchor }), state = svg("text", { x: tx, y: ty + 37, class: "dim", "text-anchor": anchor });
       const box = svg("g", { transform: `translate(${x},${y})`, class: "energy-icon" });
-      if (icons[name]) box.append(...icons[name].map(d => svg("path", { d })));
+      if (picture) box.append(...picture.map(d => svg("path", { d })));
       pic.append(svg("path", { d, class: "energy-line" }), flow, box, svg("text", { x: tx, y: ty, class: "dim", "text-anchor": anchor }, name), value, state);
       return { name, flow, value, state, box, run: 0 };
     });
     const fill = svg("rect", { x: -17, width: 34, rx: 1.5, class: "energy-charge" }), charge = svg("text", { x: 374, y: 108, class: "name", "text-anchor": "middle" });
     parts[2].box.append(svg("rect", { x: -7, y: -33, width: 14, height: 6, rx: 1, class: "cap" }), svg("rect", { x: -21, y: -27, width: 42, height: 58, rx: 4 }), fill);
-    pic.append(svg("circle", { cx: X, cy: Y, r: 9, class: "energy-hub" }), charge);
+    const cross = svg("path", { d: "M100,138l24,24M124,138l-24,24", class: "energy-cut" });
+    pic.append(svg("circle", { cx: X, cy: Y, r: 9, class: "energy-hub" }), charge, cross);
     let before = null, told = 0;
     frames.push((at, t) => {
       const dt = before === null ? 0 : clamp(t - before, 0, 200) / 1000;
       before = t;
+      const cut = failed !== undefined && !!val(failed);
+      cross.style.display = cut ? "" : "none";
       const powers = parts.map((p, k) => at(e.refs[k]) ?? 0), small = max / 200;
       parts.forEach((p, k) => {
         const v = powers[k], on = Math.abs(v) > small, inward = k < 2 ? v > 0 : v < 0;       // battery and house: positive is outward
@@ -576,13 +582,81 @@ function render({ model, el: root }) {
         p.flow.style.display = on ? "" : "none";
         p.flow.setAttribute("stroke-dashoffset", p.run.toFixed(1));
         setText(p.value, `${fixed(Math.abs(v), 1)} ${u}`);
-        setText(p.state, k === 1 ? on ? v > 0 ? "buying" : "selling" : "" : k === 2 ? on ? v > 0 ? "charging" : "discharging" : "idle" : "");
+        setText(p.state, k === 1 && cut ? "failed" : k === 1 ? on ? v > 0 ? "buying" : "selling" : "" : k === 2 ? on ? v > 0 ? "charging" : "discharging" : "idle" : "");
       });
       const part = clamp((at(level) ?? 0) / 100, 0, 1), h = 50 * part;
       set(fill, { y: (27 - h).toFixed(1), height: h.toFixed(1) });
       fill.classList.toggle("low", part < 0.15);
       setText(charge, `${fixed(part * 100, 0)} %`);
       if (t - told > 1000) { told = t; pic.setAttribute("aria-label", `${e.text || "Energy"}: ` + parts.map(p => `${p.name} ${p.value.textContent} ${p.state.textContent}`.trim()).join(", ") + `, battery at ${charge.textContent}`); }
+    });
+    return e.text ? el("figure", {}, el("figcaption", { textContent: e.text }), pic) : pic;
+  }
+
+  // -- a hall of computers with its water circuit: two pumps, and fans outside. The colours show how hot it is --
+  function cooling(e) {
+    const { chip, cold, warm, flow, max, hot = 80, fan, load, fault1, fault2 } = e.options;
+    const pic = svg("svg", { viewBox: "0 0 420 346", class: "plcd-cooling", role: "img" });
+    const text = (x, y, cls = "dim", anchor = "start", content = "") => svg("text", { x, y, class: cls, "text-anchor": anchor }, content);
+    const WARM = "M37,112V84H300M83,112V84M129,112V84", COLD = "M330,146V298M330,218H180M330,298H180M180,218V298M180,284H37V262M83,284V262M129,284V262";
+    // The way of the water: the dashes run along these lines
+    const ways = [["warm", "M37,112V84H300"], ["warm", "M83,112V84"], ["warm", "M129,112V84"], ["cold", "M37,284V262"], ["cold", "M83,284V262"], ["cold", "M129,284V262"], ["cold", "M180,284H37"]]
+      .map(([cls, d]) => svg("path", { d, class: "water " + cls }));
+    const branches = [["M330,146V218H180V284", 218], ["M330,146V298H180V284", 298]].map(([d]) => svg("path", { d, class: "water cold" }));
+    const racks = [16, 62, 108].map((x, r) => {
+      const heat = svg("rect", { x: x + 3, y: 115, width: 36, height: 144, rx: 2, class: "heat" });
+      const units = Array.from({ length: 11 }, (_, k) => svg("rect", { x: x + 6, y: 120 + k * 12.4, width: 30, height: 9, rx: 1, class: "unit" }));
+      const lights = units.map((_, k) => svg("circle", { cx: x + 31, cy: 124.5 + k * 12.4, r: 2.1, class: "light" }));
+      return { g: svg("g", {}, svg("rect", { x, y: 112, width: 42, height: 150, rx: 3, class: "rack" }), heat, ...units, ...lights), heat, lights, r };
+    });
+    const wheels = [323, 377].map(x => {
+      const blades = svg("g", { class: "blade" }, ...[0, 90, 180, 270].map(a => svg("path", { d: "M0,0C3,-7 9,-14 3,-19C-3,-20 -7,-12 0,0", transform: `rotate(${a})` })));
+      return { g: svg("g", { transform: `translate(${x},109)` }, svg("circle", { r: 23, class: "hole" }), blades, svg("circle", { r: 3.5, class: "nave" })), blades };
+    });
+    const pumps = [218, 298].map((y, k) => {
+      const wing = svg("path", { d: "M0,-12L10.4,6H-10.4z", class: "impeller" }), body = svg("circle", { r: 18, class: "pump" }), broken = svg("path", { d: "M-9,-9L9,9M9,-9L-9,9", class: "broken" });
+      return { g: svg("g", { transform: `translate(255,${y})` }, body, wing, broken), body, wing, broken, state: text(255, y + 34, "name", "middle"), name: text(255, y - 25, "dim", "middle", `Pump ${k + 1}`), turn: 0, fault: [fault1, fault2][k] };
+    });
+    const chips = text(16, 52, "pos"), warmText = text(172, 72, "name"), flowText = text(172, 132, "pos"), coldText = text(342, 192, "name"), fans = text(350, 66, "name", "middle");
+    pic.append(svg("path", { d: WARM, class: "water-pipe" }), svg("path", { d: COLD, class: "water-pipe" }), ...ways, ...branches, ...racks.map(r => r.g),
+      svg("rect", { x: 296, y: 78, width: 108, height: 68, rx: 4, class: "steel" }), ...wheels.map(w => w.g), ...pumps.flatMap(p => [p.g, p.name, p.state]),
+      text(16, 30, "dim", "start", "Chips"), chips, text(172, 54, "dim", "start", "Warm water"), warmText, text(172, 112, "dim", "start", "Flow"), flowText,
+      text(342, 174, "dim", "start", "Cold water"), coldText, text(350, 48, "dim", "middle", "Fans outside"), fans);
+    let before = null, told = 0, run = 0, spin = 0;
+    frames.push((at, t) => {
+      const dt = before === null ? 0 : clamp(t - before, 0, 200) / 1000;
+      before = t;
+      const T = at(chip) ?? 0, water = at(flow) ?? 0, part = clamp(water / max, 0, 1), air = fan === undefined ? 0 : at(fan) ?? 0, busy = load === undefined ? 100 : at(load) ?? 0;
+      run = (run - dt * 90 * part) % 24;
+      for (const w of [...ways, ...branches]) { w.setAttribute("stroke-dashoffset", run.toFixed(1)); w.style.display = part > 0.01 ? "" : "none"; }
+      // Grey when cold, then orange, and red from HOT on
+      const heat = clamp((T - 40) / (hot - 40), 0, 1), state = T >= hot ? "alarm" : "";
+      racks.forEach(({ heat: h, lights, r }) => {
+        h.setAttribute("opacity", (0.05 + heat * 0.95).toFixed(2));
+        h.classList.toggle("alarm", T >= hot);
+        // Each light has its own rhythm; the more computing, the more of them are on
+        lights.forEach((l, k) => l.classList.toggle("on", busy > 0 && (Math.sin((r * 11 + k) * 12.9 + Math.floor(t / (130 + (k * 37 + r * 53) % 110))) * 0.5 + 0.5) * 100 < busy));
+      });
+      chips.setAttribute("class", "pos " + state);
+      setText(chips, `${fixed(T, 0)} °C${T >= hot ? " hot" : ""}`);
+      setText(warmText, `${fixed(at(warm) ?? 0, 1)} °C`);
+      setText(coldText, `${fixed(at(cold) ?? 0, 1)} °C`);
+      setText(flowText, `${fixed(water, 0)} l/min`);
+      setText(fans, fan === undefined ? "" : `${fixed(air, 0)} %`);
+      spin = (spin + dt * air * 5) % 360;
+      wheels.forEach((w, k) => w.blades.setAttribute("transform", `rotate(${(k ? -spin : spin).toFixed(1)})`));
+      pumps.forEach((p, k) => {
+        const speed = at(e.refs[k]) ?? 0, bad = p.fault !== undefined && !!val(p.fault), on = speed > 1;
+        p.turn = (p.turn - dt * speed * 6) % 360;
+        p.wing.setAttribute("transform", `rotate(${(p.turn - 90).toFixed(1)})`);
+        p.body.setAttribute("class", "pump" + (bad ? " bad" : on ? " on" : ""));
+        p.wing.style.display = bad ? "none" : "";
+        p.broken.style.display = bad ? "" : "none";
+        if (!on) branches[k].style.display = "none";
+        setText(p.state, bad ? "failed" : on ? `${fixed(speed, 0)} %` : "waits");
+        p.state.setAttribute("class", "name" + (bad ? " alarm" : ""));
+      });
+      if (t - told > 1000) { told = t; pic.setAttribute("aria-label", `${e.text || "Cooling"}: chips ${chips.textContent}, flow ${flowText.textContent}, ` + pumps.map((p, k) => `pump ${k + 1} ${p.state.textContent}`).join(", ")); }
     });
     return e.text ? el("figure", {}, el("figcaption", { textContent: e.text }), pic) : pic;
   }
@@ -907,6 +981,7 @@ function render({ model, el: root }) {
     if (g.title) card.append(el("h4", { textContent: g.title }));
     const kinds = g.elements.map(i => data.elements[i].kind);
     if (kinds.some(k => ["AXES", "TREND", "CONVEYOR", "PICKPLACE"].includes(k))) card.classList.add("full");
+    else if (g.elements.some(i => data.elements[i].kind === "COOLING" || data.elements[i].options.labels)) card.classList.add("large");
     else if (kinds.some(k => ["STATES", "MIXER"].includes(k)) || g.elements.some(i => data.elements[i].options.edit !== undefined)) card.classList.add("half");
     let buttons = null;                                  // neighbouring buttons share a row
     for (const i of g.elements) {

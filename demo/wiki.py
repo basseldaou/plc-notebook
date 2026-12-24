@@ -26,7 +26,7 @@ PAGES = {
     "Operate and test": ("dashboard", "elements", "signals", "recipes"),
     "Motion": ("motion",),
     "Networks": ("networks", "profinet", "ethercat", "canopen", "modbus"),
-    "Practice and help": ("examples", "messages", "glossary", "jupyterlab"),
+    "Practice and help": ("examples", "ai-data-center", "messages", "glossary", "jupyterlab"),
 }
 ORDER = [p for pages in PAGES.values() for p in pages]
 

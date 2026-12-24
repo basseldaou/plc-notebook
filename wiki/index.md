@@ -17,6 +17,7 @@ You need nothing but a browser. Open the [start page](start:), choose a tab, and
 | build a screen with buttons and lamps | [Build a dashboard](dashboard) |
 | find out why a program does not do what you want | [Watch signals](signals) |
 | let axes move | [Motion control](motion) |
+| see how an AI Data Center is cooled and supplied | [AI Data Center](ai-data-center) |
 | let two PLCs talk to each other | [Networks](networks) |
 | understand an error message | [Messages and help](messages) |
 

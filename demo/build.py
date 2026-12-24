@@ -45,6 +45,8 @@ STUBS = {
 
 # name: (tab, what it shows, what to try first)
 EXAMPLES = {
+    "22_ai_data_center": ("AI Data Center", "A hall of AI computers: water cooling, grid, battery and generator. Make something fail.",
+                          "Switch on **Pump 1 fails** and watch pump 2 take over. Then try **Grid fails**: battery and generator keep the computers running."),
     "01_conveyor": ("Conveyor", "A belt fills a box with three bottles. A photo-eye counts them.",
                     "Press **Stop, new box**, then **Start**. After 3 s the bottles come. The third one stops the belt."),
     "02_operator": ("Operator", "A second screen for the conveyor: two notebooks work with the same PLC.",
@@ -87,6 +89,15 @@ EXAMPLES = {
                           "This battery gets its orders from the **Modbus TCP** tab. Open that one and move **Sun**."),
 }
 
+# The rows of tabs at the top of the page.
+GROUPS = {
+    "Start here": ["motor", "sandbox"],
+    "Machines and plants": ["22_ai_data_center", "01_conveyor", "02_operator", "10_shampoo_plant", "07_motion_pick_and_place", "03_interfaces"],
+    "Motion": ["04_motion_single_axis", "08_motion_dashboard", "05_motion_blending", "06_motion_gear_and_cam"],
+    "Networks": ["11_profinet_filler", "12_profinet_capper", "13_ethercat_winder", "14_ethercat_unwinder", "15_ethercat_rewinder", "16_canopen_station",
+                 "17_canopen_pump", "18_canopen_tank", "19_modbus_home", "20_modbus_meter", "21_modbus_battery"],
+}
+
 # These work with the PLC of another example, which has to start first.
 NEEDS = {"02_operator": ["01_conveyor"], "11_profinet_filler": ["12_profinet_capper"],
          "13_ethercat_winder": ["14_ethercat_unwinder", "15_ethercat_rewinder"],
@@ -103,7 +114,7 @@ WIKI = {"motor": "dashboard", "sandbox": "first-steps#change-a-program", "01_con
         "11_profinet_filler": "profinet", "12_profinet_capper": "profinet", "13_ethercat_winder": "ethercat",
         "14_ethercat_unwinder": "ethercat", "15_ethercat_rewinder": "ethercat", "16_canopen_station": "canopen",
         "17_canopen_pump": "canopen", "18_canopen_tank": "canopen", "19_modbus_home": "modbus", "20_modbus_meter": "modbus",
-        "21_modbus_battery": "modbus"}
+        "21_modbus_battery": "modbus", "22_ai_data_center": "ai-data-center"}
 
 
 def read(path):
@@ -166,7 +177,9 @@ def notebooks():
         cells = json.loads(read(ROOT / "notebooks" / f"{name}.ipynb"))["cells"]
         out.append(book(name, title, tip, hint, [dict(type=c["cell_type"], source=tab_names("".join(c["source"]))) for c in cells],
                         **({"needs": NEEDS[name]} if name in NEEDS else {})))
-    return out
+    books = {b["name"]: b for b in out}
+    assert sorted(books) == sorted(n for names in GROUPS.values() for n in names), "every example needs one group"
+    return [dict(books[n], group=group) for group, names in GROUPS.items() for n in names]
 
 
 def package_files():

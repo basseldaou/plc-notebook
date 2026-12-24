@@ -29,6 +29,7 @@
 .plcd-group { flex: 1 1 230px; min-width: 0; box-sizing: border-box; background: var(--plcd-card); border-radius: 5px; padding: 10px 12px; }
 .plcd-group.full { flex-basis: 100%; }
 .plcd-group.half { flex-basis: 360px; }
+.plcd-group.large { flex-basis: 440px; }
 .plcd-buttons { display: grid; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); gap: 8px; margin: 2px 0 8px; }
 
 .plcd button, .plcd input { font: inherit; color: inherit; }
@@ -45,7 +46,7 @@
 .plcd :focus-visible { outline: 2px solid var(--plcd-now); outline-offset: 2px; }
 
 .plcd-row { display: flex; align-items: center; gap: 8px; min-height: 34px; }
-.plcd-row .l { flex: 1; min-width: 0; }
+.plcd-row .l { flex: 1; min-width: min-content; }
 .plcd-row .s { color: var(--plcd-dim); }
 .plcd-row .u { color: var(--plcd-dim); }
 .plcd-row .u:empty { display: none; }
@@ -124,6 +125,16 @@
 .plcd svg .energy-flow.s0 { stroke: var(--plcd-2); } .plcd svg .energy-flow.s2 { stroke: var(--plcd-3); } .plcd svg .energy-flow.s1 { stroke: var(--plcd-1); }
 .plcd svg .energy-icon path, .plcd svg .energy-icon rect { fill: none; stroke: var(--plcd-text); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
 .plcd svg .energy-icon .cap { fill: var(--plcd-text); } .plcd svg .energy-icon .energy-charge { fill: var(--plcd-3); stroke: none; } .plcd svg .energy-icon .energy-charge.low { fill: var(--plcd-red); }
+.plcd svg .energy-cut { stroke: var(--plcd-red); stroke-width: 5; stroke-linecap: round; }
+.plcd-cooling { max-width: 520px; margin: 0 auto; }
+.plcd svg .water-pipe { fill: none; stroke: var(--plcd-key); stroke-width: 10; stroke-linecap: round; stroke-linejoin: round; }
+.plcd svg .water { fill: none; stroke-width: 5; stroke-dasharray: 14 10; stroke-linejoin: round; } .plcd svg .water.cold { stroke: var(--plcd-1); } .plcd svg .water.warm { stroke: var(--plcd-2); }
+.plcd svg .rack { fill: var(--plcd-text); } .plcd.dark svg .rack { fill: #0e1012; stroke: var(--plcd-dim); }
+.plcd svg .heat { fill: var(--plcd-2); } .plcd svg .heat.alarm { fill: var(--plcd-red); }
+.plcd svg .unit { fill: #1b1f23; } .plcd svg .light { fill: #5b636b; } .plcd svg .light.on { fill: #43e08a; }
+.plcd svg .pump { fill: var(--plcd-card); stroke: var(--plcd-dim); stroke-width: 3; } .plcd svg .pump.on { stroke: var(--plcd-green); } .plcd svg .pump.bad { stroke: var(--plcd-red); }
+.plcd svg .impeller { fill: var(--plcd-dim); } .plcd svg .pump.on + .impeller { fill: var(--plcd-green); } .plcd svg .broken { stroke: var(--plcd-red); stroke-width: 5; stroke-linecap: round; } .plcd svg .nave { fill: var(--plcd-dim); }
+.plcd svg text.alarm { fill: var(--plcd-red); }
 .plcd svg .energy-hub { fill: var(--plcd-card); stroke: var(--plcd-dim); stroke-width: 3; }
 .plcd svg .steel { fill: var(--plcd-key); stroke: var(--plcd-dim); stroke-width: 1.3; }
 .plcd svg .hole { fill: var(--plcd-bg); stroke: var(--plcd-dim); stroke-width: 1.3; }
