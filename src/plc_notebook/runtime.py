@@ -17,8 +17,9 @@ import time
 from pathlib import Path
 
 from . import __version__
+from .config import Task
 from .engine import STError, VirtualPLC
-from .engine.library import PRIM_ALL, PRIM_INT, _conv, fmt_time
+from .engine.library import PRIM_ALL, PRIM_INT, WHOLE, _conv, fmt_date, fmt_time
 from .engine.parser import VAR_SECTIONS, Parser, lex
 from .network import NetworkError, digest as network_digest, make_network
 from .project import locate
@@ -43,6 +44,8 @@ def runtime_dir():
         path = Path(jupyter_runtime_dir())
     path.mkdir(parents=True, exist_ok=True)
     return path
+
+DATES = ("DATE", "TOD", "DT")
 
 
 def parse_value(ts, text, enums):
@@ -72,6 +75,8 @@ def parse_value(ts, text, enums):
             raise bad
     except STError:
         raise bad from None
+    if node.k == "typed" and node.type == ts:            # INT#5
+        node.k, node.real = "bool" if ts == "BOOL" and isinstance(node.val, bool) else "num", isinstance(node.val, float)
     if ts == "BOOL":
         if node.k == "bool":
             return node.val
@@ -89,7 +94,7 @@ def parse_value(ts, text, enums):
             raise bad from None
         if math.isfinite(value):
             return value
-    elif ts in ("TIME", "LTIME") and node.k == "time":
+    elif ts in ("TIME", "LTIME") and node.k == "time" or ts in DATES and node.k == "date" and node.type == ts:
         return node.val
     raise bad
 
@@ -111,7 +116,7 @@ def literal(ts, value, enums):
     if ts == "STRING":
         text = "".join({"$": "$$", "'": "$'", "\n": "$N", "\r": "$R", "\t": "$T"}.get(c, c) for c in value)
         return f"'{text}'"
-    return fmt_time(value) if ts in ("TIME", "LTIME") else str(value)
+    return fmt_time(value) if ts in ("TIME", "LTIME") else fmt_date(ts, value) if ts in DATES else str(value)
 
 
 def assigned(toks):
@@ -154,15 +159,16 @@ class PlcInstance:
         self.recorder = None
 
     # -- program -----------------------------------------------------------------
-    def load(self, source, origins, cycle_ms, program, owner, digest):
-        plc = VirtualPLC(source, cycle_ms=cycle_ms, name=self.name, verbose=False, main=program)
+    def load(self, source, origins, cycle_ms, program, owner, digest, tasks=()):
+        plc = VirtualPLC(source, cycle_ms=cycle_ms, name=self.name, verbose=False, main=program,
+                         tasks=[Task(**t) for t in tasks])
         with self.lock:
             # A new PLC starts by itself, and so does a corrected program after a fault. STOP stays STOP.
             if self.plc:
                 plc.restore(self.plc.retained())
             run = self.plc is None or self.running or self.plc.state == "FAULT"
             self.plc, self.origins, self.owner, self.digest = plc, origins, owner, digest
-            self.program, self.source = program, source
+            self.program, self.source = ", ".join(p for t in plc.tasks for _, p in t.programs) or program, source
             syms = [s for p in plc.info["pous"] if p.name == plc.info["main"] for s in p.syms.values()]
             self.constants = {s.name for s in syms if s.const}
             self.constants |= {s.name for s in plc.info["globals"].values() if s.const and s.name not in
@@ -296,7 +302,7 @@ class PlcInstance:
             ts = self._type(path)
             if re.split(r"[.\[]", path.strip())[0].upper() in self.constants:
                 raise RuntimeFault(f"{path} is a CONSTANT")
-        if ts.startswith(("FB:", "ITF:", "ARRAY")) or not ts:
+        if ts.startswith(WHOLE) or not ts:
             raise RuntimeFault(f"{path} cannot be written as a whole. Write one element or input")
         return parse_value(ts, text, self.plc.enums)
 
@@ -339,7 +345,7 @@ class PlcInstance:
             for p in paths:
                 ts = self._type(p)
                 owner, attr, _, _ = self.plc._resolve(p)
-                if ts.startswith(("FB:", "ITF:", "ARRAY")):
+                if ts.startswith(WHOLE):
                     a = self.plc.get(p)
                     rows.append([ts, None, f"{a.lo}..{a.hi} {a.et}" if ts == "ARRAY" else ""])
                     continue
@@ -388,7 +394,7 @@ class PlcInstance:
             local = {r["name"].upper() for r in rows if r["kind"] != "global"}
             found = []
             for r in rows:
-                name, key = r["name"], r["name"].upper()
+                name, key = r["name"], r["name"].upper().split(".")[0]      # an element counts as its structure
                 if (r["address"] or r["kind"] == "fb-out" or key in self.constants
                         or key in (by_main if key in local else by_any)):
                     continue
@@ -525,7 +531,7 @@ class Runtime:
 
     def _download(self, req, owner):
         name, key = req["name"], req["name"].upper()
-        digest = hashlib.sha256(json.dumps([req["source"], req["cycle_ms"], req["program"]]).encode()).hexdigest()
+        digest = hashlib.sha256(json.dumps([req["source"], req["cycle_ms"], req["program"], req.get("tasks")]).encode()).hexdigest()
         with self.lock:
             plc = self.plcs.get(key)
             if plc and plc.owner != owner and plc.owner in self.clients.values():
@@ -535,7 +541,7 @@ class Runtime:
                 plc.origins, plc.owner = req["origins"], owner
                 return dict(plc.info(), changed=False)
             new = plc or PlcInstance(name)
-            new.load(req["source"], req["origins"], req["cycle_ms"], req["program"], owner, digest)
+            new.load(req["source"], req["origins"], req["cycle_ms"], req["program"], owner, digest, req.get("tasks") or ())
             self.plcs[key] = new
             return dict(new.info(), changed=True)
 

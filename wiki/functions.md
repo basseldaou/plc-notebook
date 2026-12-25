@@ -1,7 +1,7 @@
 # List of functions
 All built-in functions, with an example for each.
 
-A function gives back one value. You can use it wherever a value is needed: `Level := LIMIT(0.0, Level, 100.0);`
+A function gives back one value. You can use it wherever a value is needed: `s_fLevel := LIMIT(0.0, s_fLevel, 100.0);`
 
 ## Selection
 

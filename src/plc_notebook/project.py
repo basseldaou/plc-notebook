@@ -129,12 +129,13 @@ def _chunk(kind, text, line):
     try:
         if kind == "CONFIGURATION":
             cfg = parse_config(text)
-            return Chunk(text, line, {("config", "")}, kind, config=cfg)
+            keys = {("var", v.name) for block, _ in cfg.globals for v in parse_st(block)["globals"]}
+            return Chunk(text, line, {("config", "")} | keys, kind, config=cfg)
         unit = parse_st(text)
     except STError as e:
         raise STError(e.msg, e.line + line - 1, e.col, e.code) from None
     keys = {("pou", p.name) for p in unit["pous"]}
-    keys |= {("type", e.name) for e in unit["enums"]}
+    keys |= {("type", e.name) for e in unit["enums"] + unit["types"]}
     keys |= {("type", i.name) for i in unit["interfaces"]}
     keys |= {("var", v.name) for v in unit["globals"]}
     return Chunk(text, line, keys, kind)
@@ -263,6 +264,10 @@ class Project:
         """-> (source, origins); origins = [(first line, label, line in cell)]."""
         parts, origins, line = [], [], 1
         for c in self.chunks + self.library_blocks():
+            for text, first in c.config.globals if c.config else ():
+                parts.append(text)
+                origins.append((line, c.label, c.line + first - 1))
+                line += text.count("\n") + 1
             if c.kind in ("CONFIGURATION", "USES", "RECIPE", "NETWORK"):
                 continue
             parts.append(c.text)
@@ -293,9 +298,14 @@ class Project:
                 if len(progs) > 1 and "PLC_PRG" not in progs:
                     raise CellError("Several programs found. Add a CONFIGURATION that says which one the task runs.")
                 cfg.program = info["main"]
-            elif cfg.program not in progs:
-                raise CellError(f"The CONFIGURATION runs PROGRAM {cfg.program}, but this notebook only has: "
-                                + ", ".join(progs))
+            for program in [p for t in cfg.tasks for _, p in t.programs] or [cfg.program]:
+                if program not in progs:
+                    raise CellError(f"The CONFIGURATION runs PROGRAM {program}, but this notebook only has: "
+                                    + ", ".join(progs))
+            for t in cfg.tasks:
+                var = info["globals"].get(t.single.upper()) if t.single else None
+                if t.single and (var is None or var.type[1] != "BOOL"):
+                    raise CellError(f"TASK {t.name}: SINGLE needs a BOOL variable from VAR_GLOBAL, not {t.single}")
         return source, origins, cfg
 
 

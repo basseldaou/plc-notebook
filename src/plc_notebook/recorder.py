@@ -5,6 +5,8 @@ time stamp until the next one.
 """
 import math
 
+from .engine.library import WHOLE
+
 MAX_CHANGES = 20_000        # kept per signal; older ones are dropped
 CHUNK = 2_000               # per signal and request, so a large history does not delay the PLC cycle
 
@@ -36,7 +38,7 @@ class Recorder:
         self.channels = {}
         self.extra = []
         for row in plc.variables():
-            if not row["value"].startswith(("<", "[")):
+            if not row["value"].startswith(("<", "[", "(")):
                 self._add(row["name"])
         for name in extra:
             try:
@@ -54,7 +56,7 @@ class Recorder:
         else:
             owner, attr, index, type_ = self.plc._resolve(name)
             self.plc.get(name)              # checks array bounds
-        if not type_ or type_.startswith(("FB:", "ITF:", "ARRAY")):
+        if not type_ or type_.startswith(WHOLE):
             raise KeyError(f"{name} cannot be shown as one signal. Choose one element or member, "
                            f"for example {name}.Q or {name}[1]")
         role = self.roles.get((id(owner), attr), "internal")

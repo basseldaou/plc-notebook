@@ -133,7 +133,7 @@ def motor_notebook():
             code(blocks[0]), code(blocks[1]),
             text("## Look inside\n\n`TRACE` opens a signal viewer that records every PLC cycle. Point at the diagram to "
                  "read values, click twice to measure a time."),
-            code("TRACE StartBtn, Motor, SetSpeed, Speed;"),
+            code("TRACE i_bStartBtn, q_bMotor, i_fSetSpeed, q_fSpeed;"),
             text("`CONNECT` opens a panel with all variables. Click a checkbox to change a signal."),
             code("CONNECT;")]
 
@@ -154,14 +154,17 @@ def own_notebook():
     code = lambda s: dict(type="code", source=s)                                      # noqa: E731
     return [text("# Try it yourself\n\nThis small program is yours: a staircase light. Change it, or add your own cells."),
             text("## 1. Change the time\n\nReplace `T#3s` with `T#10s` and press **Run**. The light now stays on longer."),
-            code("PROGRAM PLC_PRG\nVAR\n    Button : BOOL;\n    Light  : BOOL;\n    timer  : TP;                    // a pulse of fixed length\nEND_VAR\n\n"
-                 "timer(IN := Button, PT := T#3s);\nLight := timer.Q;\nEND_PROGRAM"),
+            code("PROGRAM PLC_PRG\nVAR_INPUT\n    i_bButton : BOOL;\nEND_VAR\nVAR_OUTPUT\n    q_bLight : BOOL;\nEND_VAR\n"
+                 "VAR\n    s_fbTimer : TP;       // a pulse of fixed length\nEND_VAR\nVAR_TEMP\n    t_bButton : BOOL;\nEND_VAR\n\n"
+                 "// Read the inputs\nt_bButton := i_bButton;\n\n"
+                 "s_fbTimer(IN := t_bButton, PT := T#3s);\n\n"
+                 "// Write the outputs\nq_bLight := s_fbTimer.Q;\nEND_PROGRAM"),
             text("## 2. Change the dashboard\n\nReplace `YELLOW` with `BLUE`, or add a line such as "
-                 "`LAMP 'Dark' : Button;` before `END_GROUP`. Then press **Run**."),
-            code("RUN;\n\nDASHBOARD 'Staircase light'\n  GROUP 'Operation'\n    BUTTON 'Press me'   : Button (COLOR := GREEN);\n  END_GROUP\n\n"
-                 "  GROUP 'Staircase'\n    LAMP   'Light'      : Light (COLOR := YELLOW);\n    VALUE  'Time on'    : timer.ET;\n  END_GROUP\nEND_DASHBOARD"),
+                 "`LAMP 'Dark' : i_bButton;` before `END_GROUP`. Then press **Run**."),
+            code("RUN;\n\nDASHBOARD 'Staircase light'\n  GROUP 'Operation'\n    BUTTON 'Press me'   : i_bButton (COLOR := GREEN);\n  END_GROUP\n\n"
+                 "  GROUP 'Staircase'\n    LAMP   'Light'      : q_bLight (COLOR := YELLOW);\n    VALUE  'Time on'    : s_fbTimer.ET;\n  END_GROUP\nEND_DASHBOARD"),
             text("## 3. Add your own cell\n\nPress **Add a cell** below, or choose something from **Template** at the top. "
-                 "For a start, type `SHOW Light, timer.ET;` and press **Run**.")]
+                 "For a start, type `SHOW q_bLight, s_fbTimer.ET;` and press **Run**.")]
 
 
 def notebooks():

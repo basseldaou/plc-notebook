@@ -41,7 +41,7 @@ class Templates(unittest.TestCase):
                   + "\nEND_INTERFACE\nFUNCTION_BLOCK FB_A IMPLEMENTS I_A\n"
                   + "\n".join(fill(t["blockCode"], t["name"]) for t in members) + "\nEND_FUNCTION_BLOCK\n"
                   + "PROGRAM Main VAR a : FB_A; i : I_A; ok : BOOL; r : REAL; END_VAR\n"
-                    "i := a; ok := i.Execute(); i.Value := 1.0; r := i.Value; END_PROGRAM")
+                    "i := a; ok := i.Execute(); i.fValue := 1.0; r := i.fValue; END_PROGRAM")
         plc = VirtualPLC(source, verbose=False)
         plc.scan()
         self.assertEqual((plc.state, plc.get("ok")), ("RUN", True), plc.fault)

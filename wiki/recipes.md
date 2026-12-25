@@ -13,26 +13,48 @@ The program needs variables for the settings. It only reads them:
 
 ```st
 PROGRAM PLC_PRG
-VAR
+VAR_INPUT
     // settings, they come from the recipe
-    Volume   : REAL := 250.0;           // ml
-    Settle   : TIME := T#500ms;
+    i_fVolume   : REAL := 250.0;    // ml
+    i_tSettle   : TIME := T#500ms;
 
-    StartBtn : BOOL;
-    Stopped  : BOOL := TRUE;
-    Filling  : BOOL;
-    Filled   : REAL;
+    i_bStartBtn : BOOL;
+END_VAR
+VAR_OUTPUT
+    q_bStopped : BOOL := TRUE;
+    q_bFilling : BOOL;
+    q_fFilled  : REAL;
+END_VAR
+VAR
+    // Values of the outputs, kept until the next cycle
+    s_bStopped : BOOL := TRUE;
+    s_bFilling : BOOL;
+    s_fFilled  : REAL;
+END_VAR
+VAR_TEMP
+    // Local copies of the inputs
+    t_fVolume   : REAL;
+    t_bStartBtn : BOOL;
 END_VAR
 
-IF StartBtn AND Stopped THEN
-    Filled := 0.0;
-    Filling := TRUE;
+// Read the inputs
+t_fVolume := i_fVolume;
+t_bStartBtn := i_bStartBtn;
+
+IF t_bStartBtn AND s_bStopped THEN
+    s_fFilled := 0.0;
+    s_bFilling := TRUE;
 END_IF
-IF Filling THEN
-    Filled := Filled + 2.0;
-    Filling := Filled < Volume;
+IF s_bFilling THEN
+    s_fFilled := s_fFilled + 2.0;
+    s_bFilling := s_fFilled < t_fVolume;
 END_IF
-Stopped := NOT Filling;
+s_bStopped := NOT s_bFilling;
+
+// Write the outputs
+q_bStopped := s_bStopped;
+q_bFilling := s_bFilling;
+q_fFilled := s_fFilled;
 END_PROGRAM
 ```
 
@@ -40,15 +62,15 @@ Each recipe is a cell of its own:
 
 ```st
 RECIPE Shampoo_500ml
-  Volume := 500.0;
-  Settle := T#800ms;
+  i_fVolume := 500.0;
+  i_tSettle := T#800ms;
 END_RECIPE
 ```
 
 ```st
 RECIPE Soap_250ml
-  Volume := 250.0;
-  Settle := T#300ms;
+  i_fVolume := 250.0;
+  i_tSettle := T#300ms;
 END_RECIPE
 ```
 
@@ -61,7 +83,7 @@ With a command:
 
 ```st
 LOAD Shampoo_500ml;
-SHOW Volume, Settle;
+SHOW i_fVolume, i_tSettle;
 ```
 
 All values are checked first, and then written in one cycle. If one of them does not fit, none is written. So the machine never works with a mixture of two recipes.
@@ -72,17 +94,17 @@ On a dashboard:
 RUN;
 
 DASHBOARD 'Filling'
-  RECIPES 'Product' : Shampoo_500ml, Soap_250ml (ENABLE := Stopped);
-  BUTTON  'Start'   : StartBtn (COLOR := GREEN, ENABLE := Stopped);
-  VALUE   'Filled'  : Filled (UNIT := 'ml');
+  RECIPES 'Product' : Shampoo_500ml, Soap_250ml (ENABLE := q_bStopped);
+  BUTTON  'Start'   : i_bStartBtn (COLOR := GREEN, ENABLE := q_bStopped);
+  VALUE   'Filled'  : q_fFilled (UNIT := 'ml');
 END_DASHBOARD
 ```
 
-The operator chooses a product and sees which values would change. Nothing happens until **Load** is pressed. `ENABLE := Stopped` allows this only while the machine stands still.
+The operator chooses a product and sees which values would change. Nothing happens until **Load** is pressed. `ENABLE := q_bStopped` allows this only while the machine stands still.
 
 ## Let the operator change recipes
 
-Add `EDIT := EditMode` with a `BOOL` variable. While it is TRUE, the buttons **New…** and **Change** appear:
+Add `EDIT := i_bEditMode` with a `BOOL` variable. While it is TRUE, the buttons **New…** and **Change** appear:
 
 - **New…** makes a new recipe. It begins with the values of the chosen one.
 - **Change** changes a recipe. The old values are kept as an older version.

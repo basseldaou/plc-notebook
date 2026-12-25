@@ -13,7 +13,7 @@ import threading
 import time
 from collections import deque, namedtuple
 
-from .engine.library import fmt_value
+from .engine.library import WHOLE, fmt_value
 from .wire import Area, size_of
 
 KEPT, KEPT_STEADY = 5_000, 20_000                    # telegrams: with news / cyclic ones that repeat the same values
@@ -77,7 +77,7 @@ class Device(Station):
             name = f"{station.name}.{path}"
             try:
                 ts = plc._type(path)
-                if ts.startswith(("FB:", "ITF:", "ARRAY")) or not ts or size_of(ts) is None:
+                if ts.startswith(WHOLE) or not ts or size_of(ts) is None:
                     raise ValueError(f"{name} cannot be sent. Possible are BOOL, numbers, TIME and enums, for example one element of an array")
                 if target and re.split(r"[.\[]", path)[0].upper() in plc.constants:
                     raise ValueError(f"{name} is a CONSTANT")

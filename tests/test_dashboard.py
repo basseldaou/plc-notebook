@@ -271,16 +271,16 @@ class Operation(unittest.TestCase):
         def run(seconds):
             for _ in range(seconds * 100):
                 plc.scan()
-            return [plc[f"PLC_PRG.{n}"] for n in ("Motor", "counter.CV", "Full")]
+            return [plc[f"PLC_PRG.{n}"] for n in ("q_bMotor", "s_fbCounter.CV", "q_bFull")]
         for _ in range(2):                           # the second box works like the first one
-            plc.set("StartBtn", True)
+            plc.set("i_bStartBtn", True)
             plc.scan()
-            plc.set("StartBtn", False)
+            plc.set("i_bStartBtn", False)
             self.assertEqual(run(2), [True, 0, False])
             self.assertEqual(run(8), [False, 3, True])
-            plc.set("StopBtn", True)
+            plc.set("i_bStopBtn", True)
             plc.scan()
-            plc.set("StopBtn", False)
+            plc.set("i_bStopBtn", False)
             self.assertEqual(run(1), [False, 0, False])
 
     def test_wrong_variables_are_reported_before_display(self):

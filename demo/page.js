@@ -130,7 +130,7 @@ function fillBook(book) {
 function addCell(below, code = "") {
   const cell = codeCell(open, ""), remove = el("button", { type: "button", className: "remove", textContent: "Delete" });
   cell.own = true;
-  cell.area.placeholder = "Write Structured Text here, or choose a Template at the top.\nFor example:  SHOW Motor;";
+  cell.area.placeholder = "Write Structured Text here, or choose a Template at the top.\nFor example:  SHOW q_bMotor;";
   remove.onclick = () => {
     if (cell.area.value.trim() && !confirm("Delete this cell?")) return;
     for (const m of [...models.values()]) if (m.node && cell.node.contains(m.node)) { models.delete(m.id); m.cleanup?.(); }

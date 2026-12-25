@@ -1,12 +1,11 @@
 """The virtual PLC: scan cycle on a simulated clock with an I/O process image."""
-import copy
 import html
 import re
 
 from . import motion
-from .compiler import compile_st
-from .library import (_FB, PLCFault, PRIM_ALL, RT, _conv, fmt_time, fmt_value,
-                      pyname, runtime_namespace)
+from .compiler import bare, compile_st
+from .library import (_FB, _Struct, PIN_ALIASES, PLCArray, PLCFault, PRIM_ALL, RT, _conv, fmt_time, fmt_value,
+                      plain, pyname, refill, runtime_namespace)
 
 # ════════════════════════════════════════════════════════════════════════════
 #  The virtual PLC:  load → scan cycle (read inputs / run program / write
@@ -21,13 +20,23 @@ def _type_default(ts):
 
 
 class VirtualPLC:
-    def __init__(self, source, cycle_ms=10, name="PLC", max_loops=2_000_000, verbose=True, main=None):
+    def __init__(self, source, cycle_ms=10, name="PLC", max_loops=2_000_000, verbose=True, main=None, tasks=()):
+        """tasks: config.Task objects, if the CONFIGURATION has more than one program for one cycle time"""
         self.source, self.cycle_ms, self.name, self.max_loops = source, int(cycle_ms), name, max_loops
         self.info = compile_st(source)                       # raises STCompileError
         if main:                                             # program chosen by the CONFIGURATION
             if main.upper() not in self.info["programs"]:
                 raise KeyError(f"No PROGRAM named '{main}'")
             self.info["main"] = main.upper()
+        self.tasks = sorted((t for t in tasks if t.programs), key=lambda t: t.priority)
+        for t in self.tasks:
+            for _, program in t.programs:
+                if program not in self.info["programs"]:
+                    raise KeyError(f"No PROGRAM named '{program}'")
+            if t.single:
+                var = self.info["globals"].get(t.single.upper())
+                if var is None or var.type[1] != "BOOL":
+                    raise KeyError(f"TASK {t.name}: SINGLE needs a BOOL variable from VAR_GLOBAL, not '{t.single}'")
         self.python = self.info["code"]
         self.line_map = self.info["line_map"]
         self._code = compile(self.python, "<st>", "exec")
@@ -48,39 +57,70 @@ class VirtualPLC:
         self.progs = {}
         for pname, cls in ns["_PROGS"]:
             self.progs[pname] = ns["_progs"][pname] = ns[cls](rt)
+        self._instances(rt)
         self.main = self.progs[self.info["main"]]
         self.enums = ns["_ENUMS"]
         self._binds, self._in_attr = [], {}
         for (addr, owner, attr, ts) in ns["_IO"]:
-            obj = self.G if owner == "G" else self.progs[owner]
             d = {"I": "I", "Q": "Q"}.get(addr[1], None)
             if d is None:
                 continue
-            self._binds.append((addr, obj, attr, ts, d))
-            rt.io[addr] = _type_default(ts) if d == "I" else getattr(obj, attr)
-            if d == "I":
-                self._in_attr[(id(obj), attr)] = addr
+            for obj in [self.G] if owner == "G" else self._copies[owner]:
+                self._binds.append((addr, obj, attr, ts, d))
+                rt.io[addr] = _type_default(ts) if d == "I" else getattr(obj, attr)
+                if d == "I":
+                    self._in_attr[(id(obj), attr)] = addr
         self.state, self.fault = "RUN", None
         self.trace = {"t": [], **{n: [] for n in self._watch}}
         self._getters = {n: self._make_getter(n) for n in self._watch}
         return self
 
+    def _instances(self, rt):
+        """The programs of the CONFIGURATION. The first instance of a PROGRAM is the one that carries its name."""
+        self._copies = {name: [prog] for name, prog in self.progs.items()}
+        self._plan, used = [], set()
+        for t in self.tasks:
+            objs = []
+            for inst, program in t.programs:
+                prog = self.progs[program]
+                if program in used:
+                    prog = self.ns[f"PRG_{program}"](rt)
+                    self._copies[program].append(prog)
+                used.add(program)
+                self.progs.setdefault(inst.upper(), prog)
+                objs.append(prog)
+            self._plan.append([t, objs, 0])                 # last entry: time of the next start, or last SINGLE
+
+    def _due(self):
+        """Programs whose task is due in this step, most important task first."""
+        for entry in self._plan:
+            t, objs, last = entry
+            if t.single:
+                entry[2] = now = bool(getattr(self.G, pyname(t.single.upper())))
+                due = now and not last
+            else:
+                due = self.rt.now >= last
+                if due and t.interval_ms:                  # multiples of the interval, also after lost cycles
+                    entry[2] = (self.rt.now // t.interval_ms + 1) * t.interval_ms
+            if due:
+                yield from objs
+
     def _retain(self):
         """{(program or "", name, type): (owner, attribute)} of all RETAIN variables with plain values."""
-        def plain(t):
-            return t[0] == "prim" or t[0] == "array" and plain(t[3])
+        def values(t):
+            return t[0] in ("prim", "struct") or t[0] == "array" and values(t[3])
         groups = [("", self.G, self.info["globals"].values())]
         groups += [(p.name, self.progs[p.name], p.syms.values()) for p in self.info["pous"] if p.name in self.progs]
-        return {(n, s.name, s.type): (obj, s.py) for n, obj, syms in groups for s in syms if s.retain and plain(s.type)}
+        return {(n, s.name, bare(s.type)): (obj, s.py) for n, obj, syms in groups for s in syms if s.retain and values(s.type)}
 
     def retained(self):
-        return {k: copy.deepcopy(getattr(obj, attr)) for k, (obj, attr) in self._retain().items()}
+        return {k: plain(getattr(obj, attr)) for k, (obj, attr) in self._retain().items()}
 
     def restore(self, values):
         """Give RETAIN variables their old values back, if name and type are still the same."""
         for k, (obj, attr) in self._retain().items():
             if k in values:
-                setattr(obj, attr, copy.deepcopy(values[k]))
+                setattr(obj, attr, refill(getattr(obj, attr), values[k]))
 
     def summary(self):
         ins = [b for b in self._binds if b[4] == "I"]
@@ -93,7 +133,7 @@ class VirtualPLC:
 
     # ── variable access by name ──────────────────────────────────────────
     def _resolve(self, path):
-        """'t1.ET' / 'buf[2]' / 'Prog.x' -> (owner, attr, index, type_string)"""
+        """'t1.ET' / 'buf[2]' / 'm[1, 2]' / 'point.x' / 'Prog.x' -> (owner, attr, index, type_string)"""
         if path in self._known:
             return self._known[path]
         parts = [p for p in path.replace(" ", "").split(".") if p]
@@ -102,14 +142,24 @@ class VirtualPLC:
             cur = self.progs[parts[0].upper()]
             parts = parts[1:]
         for i, part in enumerate(parts):
-            m = re.fullmatch(r"(\w+)(?:\[(-?\d+)\])?", part)
+            m = re.fullmatch(r"(\w+)((?:\[-?\d+(?:,-?\d+)*\])*)", part)
             if not m:
                 raise KeyError(f"Bad variable path '{path}'")
-            attr, idx = pyname(m.group(1).upper()), (int(m.group(2)) if m.group(2) else None)
+            attr, places = pyname(m.group(1).upper()), [int(x) for x in re.findall(r"-?\d+", m.group(2))]
+            idx = places[0] if places else None
             if i == 0 and not hasattr(cur, attr):
                 cur = self.G
-            if not hasattr(cur, attr):
+            if not hasattr(cur, attr) and type(cur).__name__[3:] in PIN_ALIASES:
+                attr = pyname(PIN_ALIASES[type(cur).__name__[3:]].get(m.group(1).upper(), ""))
+            if not hasattr(cur, attr) or places and not isinstance(getattr(cur, attr), PLCArray):
                 raise KeyError(f"No variable '{path}' (unknown '{m.group(1)}')")
+            if len(places) > 1:                    # m[1, 2]: element 2 of the array m[1]
+                cur = getattr(cur, attr)
+                for n in places[:-1]:
+                    cur = cur[n]
+                    if not isinstance(cur, PLCArray):
+                        raise KeyError(f"No variable '{path}' (too many indices)")
+                attr, idx = "me", places[-1]
             if i == len(parts) - 1:
                 if cur is self.G:
                     ts = self.ns["_GTYPES"].get(attr, "")
@@ -119,7 +169,7 @@ class VirtualPLC:
                     arr = getattr(cur, attr)
                     ts = arr.et
                 found = cur, attr, idx, ts
-                if i == 0:                         # not through instances: an interface variable can point to another one later
+                if i == 0 and len(places) < 2:     # not through instances: an interface variable can point to another one later
                     self._known[path] = found
                 return found
             cur = getattr(cur, attr)
@@ -181,7 +231,11 @@ class VirtualPLC:
         try:
             if rt.axes:
                 motion.step(rt)
-            self.main.call()                                      # 2. execute program
+            if self._plan:                                        # 2. execute the programs
+                for prog in self._due():
+                    prog.call()
+            else:
+                self.main.call()
         except Exception as e:
             self._fault(e)
             return False
@@ -275,23 +329,34 @@ class VirtualPLC:
         rows = []
         addr_of = {(id(o), a): ad for ad, o, a, ts, d in self._binds}
 
-        def add(obj, owner_name, prefix=""):
+        def add(obj, owner_name, prefix="", kind=""):
             names, types, kinds = obj._names, obj._types, getattr(obj, "_kinds", {})
             for attr, nm in names.items():
                 v = getattr(obj, attr)
                 ts = types.get(attr, "")
+                if isinstance(v, _Struct):               # one row for each element
+                    add(v, owner_name, f"{prefix}{nm}.", kinds.get(attr, kind))
+                    continue
                 rows.append(dict(name=prefix + nm, type=ts.split(":")[-1],
                                  value=fmt_value(v, ts, self.enums), address=addr_of.get((id(obj), attr), ""),
-                                 scope=owner_name, kind=kinds.get(attr, "")))
+                                 scope=owner_name, kind=kinds.get(attr, kind)))
                 if isinstance(v, _FB):
                     for o in v._outputs:
                         rows.append(dict(name=f"{prefix}{nm}.{v._names[o]}", type=v._types[o].split(":")[-1],
                                          value=fmt_value(getattr(v, o), v._types[o], self.enums),
                                          address="", scope=owner_name, kind="fb-out"))
         add(self.main, self.main._name if hasattr(self.main, "_name") else self.info["main"])
+        for task in self.tasks:                          # further programs of the CONFIGURATION
+            for inst, program in task.programs:
+                prog = self.progs[inst.upper()]
+                if prog is not self.main:
+                    add(prog, inst, f"{inst}.")
         for attr, nm in self.ns["_GNAMES"].items():
             ts = self.ns["_GTYPES"][attr]
             v = getattr(self.G, attr)
+            if isinstance(v, _Struct):
+                add(v, "GVL", f"{nm}.", "global")
+                continue
             rows.append(dict(name=nm, type=ts.split(":")[-1], value=fmt_value(v, ts, self.enums),
                              address=addr_of.get((id(self.G), attr), ""), scope="GVL", kind="global"))
         return rows

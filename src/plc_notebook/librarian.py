@@ -293,11 +293,13 @@ class Parts:
 
 
 def instance_name(block, used):
-    base = re.sub(r"^(FB|MC|E|I|T)_", "", block, flags=re.I)
-    base = {"TON": "timer", "TOF": "timer", "TP": "pulse", "CTU": "counter", "CTD": "counter", "CTUD": "counter",
-            "R_TRIG": "edge", "F_TRIG": "edge", "SR": "memory", "RS": "memory", "AXIS_REF": "axis",
-            "MC_CAM_REF": "cam"}.get(block.upper(), base)
-    base = base[:1].lower() + base[1:]
+    """s_fbTimer, s_fbMotor, s_eColor, ...: static, then the type, as in the rules of the wiki."""
+    kind = re.match(r"(FB|MC|E|I|T|ST)_", block, flags=re.I)
+    base = block[kind.end():] if kind else block
+    base = {"TON": "Timer", "TOF": "Timer", "TP": "Pulse", "CTU": "Counter", "CTD": "Counter", "CTUD": "Counter",
+            "R_TRIG": "Edge", "F_TRIG": "Edge", "SR": "Memory", "RS": "Memory", "AXIS_REF": "Axis",
+            "MC_CAM_REF": "Cam"}.get(block.upper(), base)
+    base = "s_" + {"E_": "e", "I_": "ip", "ST_": "st"}.get(kind[0].upper() if kind else "", "fb") + base[:1].upper() + base[1:]
     taken = used | RESERVED | set(STD_FBS) | set(BUILTINS) | PRIM_ALL | {"USES"}
     name, i = base, 2
     while name.upper() in taken:
@@ -433,7 +435,7 @@ class Librarian:
         answer = self.plc("setpoints")
         if not answer["rows"]:
             raise CellError(f"PLC {answer['info']['name']} has no settings: its program gives a value to every variable. "
-                            "Declare a variable that the program only reads, for example Volume : REAL := 500.0;")
+                            "Declare a variable that the program only reads, for example s_fVolume : REAL := 500.0;")
         at = min(r["active"] + 1, len(r["cells"]))
         return self._reply({}, [dict(at=at, source=recipe_text(r["new"], answer["rows"]))], ("new", 0),
                            f"{r['new']} has all settings of PLC {answer['info']['name']}. Delete the lines you do not need, then save it")
@@ -526,7 +528,7 @@ class Librarian:
                            f"{info['name']} V{info['version']} is in a new cell. Change it, run it, then save it.{note}")
 
     @staticmethod
-    def _into(r, what):
+    def _into(r, what, section="VAR"):
         """-> (part of the cell to write into, cursor, new cells, focus). Without any program, there will be one."""
         cells, i = r["cells"], r["active"]
         cell = cells[i] if 0 <= i < len(cells) else dict(code=False, source="")
@@ -537,28 +539,30 @@ class Librarian:
             return part, cursor, [], ("cell", i)
         if any(re.search(r"^\s*END_PROGRAM\b", c["source"], re.I | re.M) for c in cells if c["code"]):
             raise CellError(f"Click into the code of a PROGRAM, FUNCTION_BLOCK or FUNCTION first. The {what} goes there")
-        part = Parts(SKELETON).at(len(SKELETON))
+        new = SKELETON.replace("VAR\n", section + "\n", 1)
+        part = Parts(new).at(len(new))
         if cell["code"] and not cell["source"].strip():
-            return part, len(SKELETON), [], ("cell", i)          # an empty cell is waiting for it
-        return part, len(SKELETON), [dict(at=min(i + 1, len(cells)), source="")], ("new", 0)
+            return part, len(new), [], ("cell", i)               # an empty cell is waiting for it
+        return part, len(new), [dict(at=min(i + 1, len(cells)), source="")], ("new", 0)
 
     def do_statement(self, r):
         """IF, CASE, FOR, ... at the cursor"""
         label, code = STATEMENTS[r["statement"]]
-        part, cursor, added, focus = self._into(r, "statement")
+        part, cursor, added, focus = self._into(r, "statement", "VAR_TEMP" if "${i}" in code else "VAR")
         mark, name = re.search(r"\$\{(\w+)\}", code), None
         edits = []
         if mark[1] == "i":                           # a loop needs a variable
-            name = next((n for n, t in part.vars if n.upper() in ("I", "J", "K") and t in PRIM_INT
+            name = next((n for n, t in part.vars if re.fullmatch(r"[IJK]|([ST]_)?NINDEX\d*", n.upper()) and t in PRIM_INT
                          and not self._loops_with(part, cursor, n)), None)
             code = code.replace("${i}", name or "${i}")
             if name:
                 mark = None
             else:
                 used = {t.u for t in part.toks if t.kind == "id"}
-                name = next(n for n in ["i", "j", "k", *(f"i{x}" for x in range(2, 10_000))] if n.upper() not in used)
+                name = next(n for n in ["t_nIndex", *(f"t_nIndex{x}" for x in range(2, 10_000))] if n.upper() not in used)
                 code = code.replace("${i}", name)
-                edits = [part.declare([f"{name} : INT;"])]
+                # In a FUNCTION or METHOD every VAR is temporary, and VAR_TEMP is not allowed there
+                edits = [part.declare([f"{name} : INT;"], "VAR_TEMP" if part.head.u in ("PROGRAM", "FUNCTION_BLOCK") else "VAR")]
         else:
             name = mark[1]
             code = code.replace(mark[0], name)

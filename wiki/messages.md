@@ -8,11 +8,11 @@ A cell that cannot run shows a message with the line, and a small mark below the
 | Message | Meaning | What to do |
 |---|---|---|
 | `Unknown identifier 'Moter'` | There is no variable with this name | Check the spelling, or declare it under `VAR` |
-| `Expected ';' but found 'Speed'` | A semicolon is missing in the line before | Add it |
-| `Expected ':=' or '(' after 'Motor' but found '='` | `=` only compares | Write `:=` |
-| `Expected 'THEN' but found 'Motor'` | `THEN` is missing after the condition | `IF Ready THEN` |
+| `Expected ';' but found 'fSpeed'` | A semicolon is missing in the line before | Add it |
+| `Expected ':=' or '(' after 'bMotor' but found '='` | `=` only compares | Write `:=` |
+| `Expected 'THEN' but found 'q_bMotor'` | `THEN` is missing after the condition | `IF s_bReady THEN` |
 | `Unexpected keyword 'END_PROGRAM'` | Something before it was not closed | Look for a missing `END_IF`, `END_CASE` or `END_FOR` |
-| `Cannot convert type 'REAL' to type 'INT'` | The types do not fit | Convert: `REAL_TO_INT(x)` |
+| `Cannot convert type 'REAL' to type 'INT'` | The types do not fit | Convert: `REAL_TO_INT(s_fValue)` |
 | `Cannot convert type 'INT' to type 'BOOL'` | A `BOOL` takes no number | Use `TRUE` or `FALSE` |
 | `Unknown type 'FB_FOO'` | This block does not exist | Run the cell with the block first, or check the name |
 | `'INN' is not an input of 'TON'` | The block has no such input | See [Timers, counters and more](blocks) |
@@ -22,8 +22,8 @@ A cell that cannot run shows a message with the line, and a small mark below the
 
 | Message | Meaning | What to do |
 |---|---|---|
-| `Array index 5 out of range [1..3]` | A place outside the list | Limit the number: `LIMIT(1, i, 3)` |
-| `Division by zero` | You divided by 0 | Check first: `IF n <> 0 THEN` |
+| `Array index 5 out of range [1..3]` | A place outside the list | Limit the number: `LIMIT(1, t_nIndex, 3)` |
+| `Division by zero` | You divided by 0 | Check first: `IF s_nNumber <> 0 THEN` |
 | `endless loop?` | A loop does not end | The condition must become FALSE inside the loop. Never wait in a loop |
 
 Correct the program and run its cell again. The PLC then starts by itself.

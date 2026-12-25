@@ -9,9 +9,9 @@ Open the example [CANopen](start:canopen): a station fills a tank with a pump. P
 NETWORK Water : CANOPEN
   MANAGER Station (BITRATE := 250, CYCLE := T#50ms, HEARTBEAT := T#200ms);
   NODE Pump (ID := 2)
-    Station.SetSpeed => Pump.SetSpeed;
-    Pump.ActSpeed    => Station.PumpSpeed;
-    ONLINE           => Station.PumpOnline;
+    Station.q_fSetSpeed => Pump.i_fSetSpeed;
+    Pump.q_fActSpeed    => Station.i_fPumpSpeed;
+    ONLINE              => Station.i_bPumpOnline;
   END_NODE
 END_NETWORK
 ```

@@ -1,4 +1,5 @@
 """Data types, arithmetic helpers, built-in functions and standard function blocks."""
+import datetime
 import math
 import struct
 
@@ -14,7 +15,8 @@ PRIM_INT = {"SINT": (-2**7, 2**7 - 1), "INT": (-2**15, 2**15 - 1), "DINT": (-2**
             "LINT": (-2**63, 2**63 - 1), "USINT": (0, 2**8 - 1), "UINT": (0, 2**16 - 1),
             "UDINT": (0, 2**32 - 1), "ULINT": (0, 2**64 - 1), "BYTE": (0, 2**8 - 1),
             "WORD": (0, 2**16 - 1), "DWORD": (0, 2**32 - 1), "LWORD": (0, 2**64 - 1)}
-PRIM_ALL = set(PRIM_INT) | {"BOOL", "REAL", "LREAL", "TIME", "LTIME", "STRING"}
+PRIM_ALL = set(PRIM_INT) | {"BOOL", "REAL", "LREAL", "TIME", "LTIME", "STRING",
+                            "DATE", "TOD", "DT"}
 
 
 class RT:
@@ -149,8 +151,63 @@ class PLCArray:
 
     def copy(self):
         c = PLCArray.__new__(PLCArray)
-        c.lo, c.hi, c.et, c.a = self.lo, self.hi, self.et, list(self.a)
+        c.lo, c.hi, c.et = self.lo, self.hi, self.et
+        c.a = [x.copy() for x in self.a] if isinstance(self.a[0], (PLCArray, _Struct)) else list(self.a)
         return c
+
+    def assign(self, other):
+        """Whole array := array. The object stays the same, because others may refer to it."""
+        if len(other.a) != len(self.a):
+            raise PLCFault(f"An array with {len(other.a)} elements does not fit into one with {len(self.a)}")
+        if other is not self:
+            self.a[:] = other.copy().a
+
+    @property
+    def me(self):                              # so that m[1, 2] can be reached as attribute + index
+        return self
+
+
+class _Struct:
+    """Base class of every STRUCT. The generated classes set _fields, _types and _names."""
+    _fields, _types, _names = (), {}, {}
+
+    def init(self, **values):
+        for k, v in values.items():
+            setattr(self, k, v)
+        return self
+
+    def copy(self):
+        c = object.__new__(type(self))
+        for k, v in self.__dict__.items():
+            c.__dict__[k] = v.copy() if isinstance(v, (PLCArray, _Struct)) else v
+        return c
+
+    def assign(self, other):
+        for k, v in other.__dict__.items():
+            if isinstance(v, (PLCArray, _Struct)):
+                self.__dict__[k].assign(v)
+            else:
+                self.__dict__[k] = v
+
+
+def plain(v):
+    """Lists and dictionaries instead of arrays and structures: keeps RETAIN values over a change of the program."""
+    if isinstance(v, PLCArray):
+        return [plain(x) for x in v.a]
+    return {k: plain(x) for k, x in v.__dict__.items()} if isinstance(v, _Struct) else v
+
+
+def refill(v, old):
+    """The new value for a variable that is v now and had the plain() value old."""
+    if isinstance(v, PLCArray) and isinstance(old, list):
+        v.a[:len(old)] = [refill(x, o) for x, o in zip(v.a, old)]
+        return v
+    if isinstance(v, _Struct) and isinstance(old, dict):
+        for k, o in old.items():
+            if k in v.__dict__:
+                setattr(v, k, refill(getattr(v, k), o))
+        return v
+    return old if type(old) is type(v) else v
 
 
 # ── formatting ──────────────────────────────────────────────────────────────
@@ -167,6 +224,14 @@ def fmt_time(ms):
     return "T#" + sign + "".join(parts)
 
 
+def fmt_date(ts, ms):
+    day = datetime.date(1970, 1, 1) + datetime.timedelta(days=min(max(ms // 86_400_000, 0), 2_900_000))
+    rest = ms % 86_400_000
+    clock = f"{rest // 3_600_000:02}:{rest // 60_000 % 60:02}:{rest // 1000 % 60:02}"
+    clock += f".{rest % 1000:03}" if rest % 1000 else ""
+    return f"D#{day}" if ts == "DATE" else f"TOD#{clock}" if ts == "TOD" else f"DT#{day}-{clock}"
+
+
 def fmt_value(v, ts="", enums=None):
     """Format a value the way an online-monitor would show it."""
     if ts.startswith("ITF:"):
@@ -175,6 +240,8 @@ def fmt_value(v, ts="", enums=None):
         return "TRUE" if v else "FALSE"
     if ts in ("TIME", "LTIME"):
         return fmt_time(v)
+    if ts in ("DATE", "TOD", "DT"):
+        return fmt_date(ts, v)
     if ts == "REAL":
         return f"{v:.7g}"
     if ts == "LREAL" or isinstance(v, float):
@@ -186,6 +253,8 @@ def fmt_value(v, ts="", enums=None):
         return repr(v)
     if isinstance(v, PLCArray):
         return "[" + ", ".join(fmt_value(x, v.et, enums) for x in v.a) + "]"
+    if isinstance(v, _Struct):
+        return "(" + ", ".join(f"{v._names[f]} := {fmt_value(getattr(v, f), v._types[f], enums)}" for f in v._fields) + ")"
     if isinstance(v, _FB):
         return f"<{type(v).__name__.removeprefix('FB_')}>"
     return str(v)
@@ -193,6 +262,15 @@ def fmt_value(v, ts="", enums=None):
 
 # ── type conversion  (X_TO_Y, TO_Y) ─────────────────────────────────────────
 def _conv(src, tgt, x):
+    if src in ("DATE", "DT") and tgt in PRIM_INT and src != tgt:
+        x //= 1000                                    # seconds since 1970-01-01, as in CODESYS
+    if tgt in ("DATE", "TOD", "DT"):
+        if isinstance(x, str):
+            raise PLCFault(f"Unsupported conversion {src}_TO_{tgt}")
+        if src in PRIM_INT and tgt != "TOD":
+            return int(x) * 1000 // (86_400_000 if tgt == "DATE" else 1) * (86_400_000 if tgt == "DATE" else 1)
+        x = int(x)
+        return x - x % 86_400_000 if tgt == "DATE" else x % 86_400_000 if tgt == "TOD" else x
     if tgt in PRIM_INT:
         if isinstance(x, str):
             try: x = float(x.strip())
@@ -212,10 +290,25 @@ def _conv(src, tgt, x):
             return "TRUE" if x else "FALSE"
         if src in ("TIME", "LTIME"):
             return fmt_time(x)
+        if src in ("DATE", "TOD", "DT"):
+            return fmt_date(src, x)
         if isinstance(x, float):
             return f"{x:.7g}" if src == "REAL" else f"{x:.15g}"
         return str(x)
     raise PLCFault(f"Unsupported conversion {src}_TO_{tgt}")
+
+
+def _to_bcd(x):
+    if x < 0:
+        raise PLCFault("A negative number has no BCD value")
+    return int(str(x), 16)
+
+
+def _from_bcd(x):
+    text = f"{x:x}"
+    if not text.isdecimal():
+        raise PLCFault(f"16#{text.upper()} is not a BCD value")
+    return int(text)
 
 
 # ── built-in functions (_bf_NAME) ───────────────────────────────────────────
@@ -236,7 +329,9 @@ def _bf_ATAN2(y, x): return math.atan2(y, x)
 def _bf_EXPT(a, b): return _pow(a, b)
 def _bf_MIN(*a): return min(a)
 def _bf_MAX(*a): return max(a)
-def _bf_LIMIT(mn, x, mx): return mn if x < mn else (mx if x > mx else x)
+def _bf_LIMIT(mn, x, mx):                             # MIN(MAX(IN, MN), MX), also if MN > MX
+    x = mn if x < mn else x
+    return mx if x > mx else x
 def _bf_SEL(g, a, b): return b if g else a
 def _bf_MUX(k, *a):
     if not 0 <= k < len(a):
@@ -245,14 +340,29 @@ def _bf_MUX(k, *a):
 def _bf_TRUNC(x): return int(x) if x == x and abs(x) != math.inf else 0
 def _bf_FLOOR(x): return math.floor(x)
 def _bf_CEIL(x): return math.ceil(x)
-def _bf_SHL(x, n): return x << n
-def _bf_SHR(x, n): return x >> n
+def _bf_SHL(x, n, mask=None): return _shift(x << _count(n), mask)
+def _bf_SHR(x, n, mask=None): return _shift(x, mask) >> _count(n)
+def _bf_ROL(x, n, mask):
+    bits = mask.bit_length()
+    n, x = n % bits, x & mask
+    return (x << n | x >> bits - n) & mask
+def _bf_ROR(x, n, mask): return _bf_ROL(x, -n, mask)
+def _shift(x, mask): return x if mask is None else x & mask
+def _count(n):
+    if n < 0:
+        raise PLCFault("The number of places to shift is negative")
+    return min(n, 64)
+def _bf_MOVE(x): return x
 def _bf_LEN(s): return len(s)
-def _bf_CONCAT(a, b): return a + b
+def _bf_CONCAT(*a): return "".join(a)
 def _bf_LEFT(s, n): return s[:max(n, 0)]
 def _bf_RIGHT(s, n): return s[len(s) - n:] if n > 0 else ""
 def _bf_MID(s, n, p): return s[max(p, 1) - 1: max(p, 1) - 1 + max(n, 0)]
-def _bf_FIND(s1, s2): return s1.find(s2) + 1
+def _bf_FIND(s1, s2): return s1.find(s2) + 1 if s2 else 0
+def _bf_INSERT(s1, s2, p): return s1[:max(p, 0)] + s2 + s1[max(p, 0):]
+def _bf_DELETE(s, n, p): return s[:max(p, 1) - 1] + s[max(p, 1) - 1 + max(n, 0):]
+def _bf_REPLACE(s1, s2, n, p): return s1[:max(p, 1) - 1] + s2 + s1[max(p, 1) - 1 + max(n, 0):]
+def _bf_CONCAT_DATE_TOD(d, t): return d + t
 
 
 # name -> kind of result: 'real' | 'int' | 'str' | 'time' | 'promote' (numeric promotion of args) | 'same'
@@ -260,8 +370,21 @@ BUILTINS = {"ABS": "same", "SQRT": "real", "LN": "real", "LOG": "real", "EXP": "
             "COS": "real", "TAN": "real", "ASIN": "real", "ACOS": "real", "ATAN": "real", "ATAN2": "real",
             "EXPT": "real", "MIN": "promote", "MAX": "promote", "LIMIT": "promote", "SEL": "promote1",
             "MUX": "promote1", "TRUNC": "int", "FLOOR": "int", "CEIL": "int", "SHL": "same", "SHR": "same",
+            "ROL": "same", "ROR": "same", "MOVE": "same",
             "LEN": "int", "CONCAT": "str", "LEFT": "str", "RIGHT": "str", "MID": "str", "FIND": "int",
+            "INSERT": "str", "DELETE": "str", "REPLACE": "str", "CONCAT_DATE_TOD": "dt",
             "TIME": "time"}
+# Operators that can also be written as functions: ADD(a, b, c)
+OPERATORS = {"ADD": "+", "MUL": "*", "SUB": "-", "DIV": "/", "MOD": "MOD", "AND": "AND", "OR": "OR", "XOR": "XOR",
+             "GT": ">", "GE": ">=", "EQ": "=", "LE": "<=", "LT": "<", "NE": "<>"}
+BUILTINS |= {n: "operator" for n in OPERATORS}
+# Names of the inputs; "IN1..." stands for any number of inputs IN1, IN2, IN3.
+_ONE, _TWO, _MANY = ("IN",), ("IN1", "IN2"), ("IN1...",)
+PARAMETERS = {n: _ONE for n in BUILTINS} | {n: _MANY for n in ("MIN", "MAX", "CONCAT", *OPERATORS)}
+PARAMETERS |= {n: _TWO for n in ("SUB", "DIV", "MOD", "NE", "EXPT", "FIND")} | {n: ("IN", "N") for n in ("SHL", "SHR", "ROL", "ROR")}
+PARAMETERS |= {"TIME": (), "ATAN2": ("Y", "X"), "LIMIT": ("MN", "IN", "MX"), "SEL": ("G", "IN0", "IN1"), "MUX": ("K", "IN0..."),
+               "LEFT": ("IN", "L"), "RIGHT": ("IN", "L"), "MID": ("IN", "L", "P"), "INSERT": ("IN1", "IN2", "P"),
+               "DELETE": ("IN", "L", "P"), "REPLACE": ("IN1", "IN2", "L", "P"), "CONCAT_DATE_TOD": ("IN1", "IN2")}
 
 
 # ════════════════════════════════════════════════════════════════════════════
@@ -281,6 +404,14 @@ STD_FBS = {
     "SR":     dict(inputs=[("SET1", "BOOL"), ("RESET", "BOOL")], outputs=[("Q1", "BOOL")]),
     "BLINK":  dict(inputs=[("ENABLE", "BOOL"), ("TIMELOW", "TIME"), ("TIMEHIGH", "TIME")], outputs=[("OUT", "BOOL")]),
 }
+
+
+# Pin names of the standard that differ from those of CODESYS: both can be used.
+PIN_ALIASES = {"CTU": {"R": "RESET"}, "CTD": {"LD": "LOAD"}, "CTUD": {"R": "RESET", "LD": "LOAD"},
+               "SR": {"S1": "SET1", "R": "RESET"}, "RS": {"S": "SET", "R1": "RESET1"}}
+
+
+WHOLE = ("FB:", "ITF:", "ARRAY", "ST:")          # type strings of variables that have no single value
 
 
 def pyname(u):
@@ -407,9 +538,10 @@ class FB_CTUD(_FB):
         elif self.v_load:
             self.v_cv = self.v_pv
         else:
-            if self.v_cu and not self._pu and self.v_cv < 32767:
+            up, down = self.v_cu and not self._pu, self.v_cd and not self._pd
+            if up and not down and self.v_cv < 32767:            # both at once cancel each other
                 self.v_cv += 1
-            elif self.v_cd and not self._pd and self.v_cv > -32768:
+            elif down and not up and self.v_cv > -32768:
                 self.v_cv -= 1
         self._pu, self._pd = self.v_cu, self.v_cd
         self.v_qu, self.v_qd = self.v_cv >= self.v_pv, self.v_cv <= 0
@@ -428,9 +560,9 @@ class FB_F_TRIG(_FB):
     def __init__(self, rt):
         self._rt = rt; self.v_clk = False; self.v_q = False; self._prev = False
 
-    def _body(self):
-        self.v_q = (not self.v_clk) and self._prev
-        self._prev = self.v_clk
+    def _body(self):                                # as in the standard: also TRUE if CLK is FALSE in the first call
+        self.v_q = not self.v_clk and not self._prev
+        self._prev = not self.v_clk
 
 
 class FB_RS(_FB):                                    # reset dominant
@@ -495,7 +627,7 @@ def runtime_namespace(rt):
     g = globals()
     ns = {k: v for k, v in g.items()
           if k.startswith(("_cv_", "_bf_", "FB_")) or k in
-          ("_FB", "PLCArray", "PLCFault", "_f32", "_round", "_idiv", "_fdiv", "_div", "_mod", "_pow",
+          ("_FB", "_Struct", "PLCArray", "_to_bcd", "_from_bcd", "PLCFault", "_f32", "_round", "_idiv", "_fdiv", "_div", "_mod", "_pow",
            "_and", "_or", "_xor", "_not", "_range", "_conv", "_itf", "math")}
     ns.update(FB_CLASSES)
     ns["_rt"] = rt

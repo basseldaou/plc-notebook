@@ -72,10 +72,9 @@ class Configuration(unittest.TestCase):
             with self.subTest(bad), self.assertRaises(STError):
                 parse_config(CONFIG.format(bad))
 
-    def test_second_task_is_refused_clearly(self):
-        text = CONFIG.format("T#10ms").replace("    PROGRAM", "    TASK Slow (INTERVAL := T#1s);\n    PROGRAM")
-        with self.assertRaisesRegex(STError, "Only one TASK"):
-            parse_config(text)
+    def test_several_tasks(self):
+        text = CONFIG.format("T#10ms").replace("    PROGRAM", "    TASK Slow (INTERVAL := T#1s);\n    PROGRAM Second WITH Slow : Other;\n    PROGRAM", 1)
+        self.assertEqual([t.name for t in parse_config(text).tasks], [parse_config(CONFIG.format("T#10ms")).tasks[0].name, "Slow"])
 
 
 class Cells(unittest.TestCase):

@@ -1,4 +1,5 @@
 """Lexer and parser for IEC 61131-3 Structured Text (CODESYS dialect)."""
+import datetime
 import re
 
 # ════════════════════════════════════════════════════════════════════════════
@@ -43,6 +44,8 @@ _TOKEN_RE = re.compile(r"""
  | (?P<lcmt>//[^\n]*)
  | (?P<pragma>\{[^}]*\})
  | (?P<time>(?:LTIME|TIME|LT|T)\#-?(?:\d+(?:\.\d+)?(?:ms|us|ns|d|h|m|s)_?)+)
+ | (?P<date>(?:DATE_AND_TIME|DT|DATE|D)\#\d+-\d+-\d+(?:-\d+:\d+(?::\d+(?:\.\d+)?)?)?)
+ | (?P<tod>(?:TIME_OF_DAY|TOD)\#\d+:\d+(?::\d+(?:\.\d+)?)?)
  | (?P<addr>%[IQM][XBWDL]?\d+(?:\.\d+)?)
  | (?P<based>(?:2|8|16)\#[0-9A-Fa-f_]+)
  | (?P<real>\d[\d_]*\.\d[\d_]*(?:[eE][+-]?\d+)?|\d[\d_]*[eE][+-]?\d+)
@@ -53,7 +56,7 @@ _TOKEN_RE = re.compile(r"""
 """, re.X | re.S | re.I)
 
 _ESC = {"N": "\n", "n": "\n", "R": "\r", "r": "\r", "T": "\t", "t": "\t",
-        "L": "\n", "l": "\n", "$": "$", "'": "'"}
+        "L": "\n", "l": "\n", "P": "\f", "p": "\f", "$": "$", "'": "'"}
 
 
 class Tok:
@@ -75,6 +78,26 @@ def parse_time_literal(text):
     for num, unit in re.findall(r"(\d+(?:\.\d+)?)(ms|us|ns|d|h|m|s)", body, re.I):
         total += float(num) * _TIME_UNITS[unit.lower()]
     return sign * int(round(total))
+
+
+def unescape(text):
+    """The characters behind the $ codes of a string literal; $41 is the character with the hexadecimal code 41."""
+    return re.sub(r"\$([0-9A-Fa-f]{2}|.)", lambda m: chr(int(m[1], 16)) if len(m[1]) == 2 else _ESC.get(m[1], m[1]), text)
+
+
+def parse_date_literal(text):
+    """D#2026-03-01, DT#2026-03-01-12:30:00 -> milliseconds since 1970-01-01; TOD#12:30:00 -> since midnight."""
+    body = text.split("#", 1)[1]
+    date, clock = [1970, 1, 1], body
+    if "-" in body:
+        date, clock = body.split("-", 3)[:3], "".join(body.split("-", 3)[3:])
+    h, m, sec = ([float(x) for x in clock.split(":")] + [0.0, 0.0])[:3] if clock else (0, 0, 0)
+    if h > 23 or m > 59 or sec >= 60:
+        raise ValueError("The time of day goes from 00:00:00 to 23:59:59.999")
+    days = (datetime.date(*map(int, date)) - datetime.date(1970, 1, 1)).days
+    if days < 0:
+        raise ValueError("Dates start at 1970-01-01")
+    return days * 86_400_000 + int(h) * 3_600_000 + int(m) * 60_000 + round(sec * 1000)
 
 
 def lex(src):
@@ -99,6 +122,16 @@ def lex(src):
                 ls = pos + text.rfind("\n") + 1
         elif kind == "time":
             toks.append(Tok("time", text, line, col, parse_time_literal(text)))
+        elif kind in ("date", "tod"):
+            name = text.split("#")[0].upper()
+            is_dt = name in ("DT", "DATE_AND_TIME")
+            if kind == "date" and is_dt != (":" in text):
+                raise STError(f"Write a {'date and time as DT#2026-03-01-12:30:00' if is_dt else 'date as D#2026-03-01'}", line, col)
+            try:
+                value = parse_date_literal(text)
+            except ValueError as e:
+                raise STError(f"'{text}' is not possible: {e}", line, col) from None
+            toks.append(Tok("date", text, line, col, ("TOD" if kind == "tod" else "DT" if is_dt else "DATE", value)))
         elif kind == "based":
             b, digits = text.split("#")
             toks.append(Tok("int", text, line, col, int(digits.replace("_", ""), int(b))))
@@ -107,8 +140,7 @@ def lex(src):
         elif kind == "real":
             toks.append(Tok("real", text, line, col, float(text.replace("_", ""))))
         elif kind == "str":
-            s = re.sub(r"\$(.)", lambda mm: _ESC.get(mm.group(1), mm.group(1)), text[1:-1])
-            toks.append(Tok("str", text, line, col, s))
+            toks.append(Tok("str", text, line, col, unescape(text[1:-1])))
         elif kind == "addr":
             toks.append(Tok("addr", text, line, col, text.upper()))
         else:
@@ -138,14 +170,16 @@ class Node:
 
 RESERVED = set("""IF THEN ELSIF ELSE END_IF CASE OF END_CASE FOR TO BY DO END_FOR WHILE END_WHILE
 REPEAT UNTIL END_REPEAT EXIT CONTINUE RETURN VAR VAR_INPUT VAR_OUTPUT VAR_IN_OUT VAR_TEMP VAR_GLOBAL
-VAR_STAT END_VAR PROGRAM END_PROGRAM FUNCTION END_FUNCTION FUNCTION_BLOCK END_FUNCTION_BLOCK TYPE
+VAR_STAT VAR_EXTERNAL END_VAR PROGRAM END_PROGRAM FUNCTION END_FUNCTION FUNCTION_BLOCK END_FUNCTION_BLOCK TYPE
 END_TYPE AND OR XOR NOT MOD ARRAY AT STRUCT END_STRUCT
 INTERFACE END_INTERFACE IMPLEMENTS EXTENDS METHOD END_METHOD PROPERTY END_PROPERTY END_GET END_SET""".split())
 
 ACCESS = ("PUBLIC", "PRIVATE", "PROTECTED", "INTERNAL")
 
 VAR_SECTIONS = {"VAR": "local", "VAR_INPUT": "input", "VAR_OUTPUT": "output", "VAR_IN_OUT": "inout",
-                "VAR_TEMP": "local", "VAR_GLOBAL": "global", "VAR_STAT": "local"}
+                "VAR_TEMP": "local", "VAR_GLOBAL": "global", "VAR_STAT": "local", "VAR_EXTERNAL": "external"}
+
+TYPE_NAMES = {"TIME_OF_DAY": "TOD", "DATE_AND_TIME": "DT"}      # long name -> name used from here on
 
 
 # ════════════════════════════════════════════════════════════════════════════
@@ -205,7 +239,7 @@ class Parser:
 
     # ── compilation unit ─────────────────────────────────────────────────
     def parse(self):
-        unit = {"pous": [], "globals": [], "enums": [], "interfaces": []}
+        unit = {"pous": [], "globals": [], "enums": [], "interfaces": [], "types": []}
         while self.peek().kind != "eof":
             t = self.peek()
             if t.kind == "id" and t.u == "TYPE":
@@ -227,7 +261,24 @@ class Parser:
             qualified = any("qualified_only" in p[0].lower() for p in tuple(outer) + tuple(name.pragmas))
             self.expect_op(":")
             if self.is_kw("STRUCT"):
-                self.err("STRUCT is not supported by this virtual PLC (use separate variables or ENUMs)")
+                self.next()
+                fields = []
+                while not self.is_kw("END_STRUCT"):
+                    if self.peek().kind == "eof":
+                        self.err("Missing END_STRUCT")
+                    fields += self.parse_decl(dict(section="field", const=False, retain=False, static=False, temp=False))
+                self.next()
+                self.accept_op(";")
+                if not fields:
+                    self.err(f"STRUCT '{name.text}' has no elements", name)
+                unit["types"].append(Node("struct", name.line, name=name.u, text=name.text, fields=fields))
+                continue
+            if not self.is_op("("):                  # another name for a type: Percent : INT (0..100);
+                ty = self.parse_type()
+                init = self.parse_init() if self.accept_op(":=") else None
+                self.expect_op(";")
+                unit["types"].append(Node("alias", name.line, name=name.u, text=name.text, type=ty, init=init))
+                continue
             self.expect_op("(")
             members, nxt = [], 0
             while True:
@@ -243,11 +294,19 @@ class Parser:
                 if not self.accept_op(","):
                     break
             self.expect_op(")")
-            if self.accept_op(":"):          # optional base type (ignored)
+            if self.accept_op(":") or self.peek().kind == "id":      # optional base type (ignored)
                 self.ident()
+            first = members[0][1]
+            if self.accept_op(":="):                                  # start value
+                if self.peek(1).text in ("#", "."):
+                    self.next(); self.next()
+                m = self.ident()
+                first = next((v for n, v, _ in members if n == m.u), None)
+                if first is None:
+                    self.err(f"'{m.text}' is not a member of '{name.text}'", m)
             self.expect_op(";")
             unit["enums"].append(Node("enum", name.line, name=name.u, members=members,
-                                       qualified=qualified))
+                                       qualified=qualified, first=first))
         self.expect_kw("END_TYPE")
 
     # ── declarations ─────────────────────────────────────────────────────
@@ -263,26 +322,36 @@ class Parser:
         while not self.is_kw("END_VAR"):
             if self.peek().kind == "eof":
                 self.err("Missing END_VAR")
-            names = [self.ident()]
-            while self.accept_op(","):
-                names.append(self.ident())
-            addr = None
-            if self.accept_kw("AT"):
-                t = self.next()
-                if t.kind != "addr":
-                    self.err("Expected a direct address such as %IX0.0 after AT", t)
-                addr = t.val
-            self.expect_op(":")
-            ty = self.parse_type()
-            init = None
-            if self.accept_op(":="):
-                init = self.parse_init()
-            self.expect_op(";")
-            for nm in names:
-                decls.append(Node("var", nm.line, name=nm.u, text=nm.text, type=ty, init=init,
-                                  addr=addr, section=section, const=const, retain=retain, static=hdr.u == "VAR_STAT"))
+            decls += self.parse_decl(dict(section=section, const=const, retain=retain, static=hdr.u == "VAR_STAT",
+                                          temp=hdr.u == "VAR_TEMP"))
         self.expect_kw("END_VAR")
         return decls
+
+    def parse_decl(self, kind):
+        """a, b AT %IX0.0 : BOOL := TRUE;   -> one node for each name"""
+        names = [self.ident()]
+        while self.accept_op(","):
+            names.append(self.ident())
+        addr = None
+        if self.accept_kw("AT"):
+            t = self.next()
+            if t.kind != "addr":
+                self.err("Expected a direct address such as %IX0.0 after AT", t)
+            addr = t.val
+        self.expect_op(":")
+        ty = self.parse_type()
+        edge = None
+        if self.is_kw("R_EDGE", "F_EDGE"):
+            edge = self.next()
+            if ty != ("named", "BOOL") or kind["section"] != "input":
+                self.err(f"{edge.text} is for inputs of type BOOL", edge)
+            edge = edge.u
+        init = None
+        if self.accept_op(":="):
+            init = self.parse_init()
+        self.expect_op(";")
+        return [Node("var", nm.line, name=nm.u, text=nm.text, type=ty, init=init, addr=addr, edge=edge, **kind)
+                for nm in names]
 
     def parse_type(self):
         t = self.peek()
@@ -291,23 +360,42 @@ class Parser:
         if t.u == "ARRAY":
             self.next()
             self.expect_op("[")
-            lo = self.const_int()
-            self.expect_op("..")
-            hi = self.const_int()
-            if self.is_op(","):
-                self.err("Multi-dimensional arrays are not supported by this virtual PLC")
+            dims = []
+            while True:
+                lo = self.const_int()
+                self.expect_op("..")
+                dims.append((lo, self.const_int()))
+                if not self.accept_op(","):
+                    break
             self.expect_op("]")
             self.expect_kw("OF")
-            return ("array", lo, hi, self.parse_type())
+            ty = self.parse_type()
+            for lo, hi in reversed(dims):                # ARRAY[1..2, 1..3] is an array of arrays
+                ty = ("array", lo, hi, ty)
+            return ty
         if t.u in ("STRING", "WSTRING"):
             self.next()
             if self.is_op("[", "("):
-                self.next(); self.next(); self.next()          # [80] / (80)
+                end = "]" if self.next().text == "[" else ")"
+                size = self.peek()
+                n = self.const_int()
+                if n < 1:
+                    self.err("The length of a STRING is at least 1", size)
+                self.expect_op(end)
+                return ("named", "STRING", n)
             return ("named", "STRING")
         if t.u in ("POINTER", "REF_TO", "STRUCT"):
             self.err(f"'{t.text}' is not supported by this virtual PLC")
         self.next()
-        return ("named", t.u)
+        name = TYPE_NAMES.get(t.u, t.u)
+        if self.is_op("(") and self.peek(1).kind in ("int", "op"):       # subrange: INT (0..100)
+            self.next()
+            lo = self.const_int()
+            self.expect_op("..")
+            hi = self.const_int()
+            self.expect_op(")")
+            return ("named", name, lo, hi)
+        return ("named", name)
 
     def const_int(self):
         neg = bool(self.accept_op("-"))
@@ -321,10 +409,10 @@ class Parser:
             line = self.next().line
             items = []
             while True:
-                e = self.parse_expr()
+                e = self.parse_init()
                 if self.is_op("(") and e.k == "num":          # n(value) repeat form
                     self.next()
-                    v = self.parse_expr()
+                    v = self.parse_init()
                     self.expect_op(")")
                     items += [v] * e.val
                 else:
@@ -333,6 +421,16 @@ class Parser:
                     break
             self.expect_op("]")
             return Node("arrinit", line, items=items)
+        if self.is_op("(") and self.peek(1).kind == "id" and self.peek(2).text == ":=":      # (x := 1, y := 2)
+            line, fields = self.next().line, []
+            while True:
+                name = self.ident()
+                self.expect_op(":=")
+                fields.append((name, self.parse_init()))
+                if not self.accept_op(","):
+                    break
+            self.expect_op(")")
+            return Node("structinit", line, fields=fields)
         return self.parse_expr()
 
     # ── program organisation units ───────────────────────────────────────
@@ -650,8 +748,35 @@ class Parser:
             return Node("bin", t.line, op="**", l=left, r=right, col=t.col)
         return left
 
+    def typed_literal(self):
+        """INT#5, WORD#16#00FF, BOOL#1, STRING#'abc', Color#Red"""
+        name, mark = self.next(), self.next()
+        t = self.peek()
+        if mark.pos != name.pos + len(name.text) or t.pos != mark.pos + 1:
+            self.err(f"Write a typed value without spaces, for example {name.text}#5", mark)
+        ty = TYPE_NAMES.get(name.u, name.u)
+        if t.kind == "id" and t.u not in ("TRUE", "FALSE"):
+            self.next()
+            return Node("member", t.line, obj=Node("var", name.line, name=name.u, text=name.text, col=name.col),
+                        name=t.u, text=t.text, col=t.col, enum_only=True)
+        sign = self.next().text if self.is_op("-", "+") else ""
+        t = self.next()
+        val = {"TRUE": True, "FALSE": False}[t.u] if t.kind == "id" and t.u in ("TRUE", "FALSE") else t.val
+        if t.kind not in ("int", "real", "str", "id") or sign and t.kind not in ("int", "real") or t.kind == "id" and sign:
+            self.err(f"Expected a value after {name.text}#", t)
+        return Node("typed", name.line, type=ty, val=-val if sign == "-" else val, col=name.col,
+                    text=f"{name.text}#{sign}{t.text}")
+
     def parse_primary(self):
         t = self.peek()
+        if t.kind == "id" and self.peek(1).kind == "op" and self.peek(1).text == "#":
+            return self.typed_literal()
+        if t.kind == "date":
+            self.next(); return Node("date", t.line, type=t.val[0], val=t.val[1])
+        if t.kind == "id" and t.u in ("AND", "OR", "XOR", "MOD") and self.peek(1).text == "(":      # AND(a, b, c)
+            self.next(); self.next()
+            return Node("call", t.line, callee=Node("var", t.line, name=t.u, text=t.text, col=t.col),
+                        args=self.parse_args(), col=t.col)
         if t.kind == "int":
             self.next(); return Node("num", t.line, val=t.val, real=False)
         if t.kind == "real":

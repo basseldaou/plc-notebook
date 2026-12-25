@@ -33,24 +33,47 @@ A dashboard shows and changes the variables of a program, so the program comes f
 
 ```pascal
 PROGRAM PLC_PRG
+VAR_INPUT
+    i_bStartBtn : BOOL;    // written by the dashboard
+    i_bStopBtn  : BOOL;
+    i_fSetSpeed : LREAL := 50.0;
+END_VAR
+VAR_OUTPUT
+    q_bMotor    : BOOL;    // shown on the dashboard
+    q_bCanStart : BOOL;
+    q_fSpeed    : LREAL;
+END_VAR
 VAR
-    StartBtn : BOOL;                // written by the dashboard
-    StopBtn  : BOOL;
-    SetSpeed : LREAL := 50.0;
-
-    Motor    : BOOL;                // shown on the dashboard
-    CanStart : BOOL;
-    Speed    : LREAL;
+    // Values of the outputs, kept until the next cycle
+    s_bMotor : BOOL;
+    s_fSpeed : LREAL;
+END_VAR
+VAR_TEMP
+    // Local copies of the inputs and outputs
+    t_bStartBtn : BOOL;
+    t_bStopBtn  : BOOL;
+    t_fSetSpeed : LREAL;
+    t_bCanStart : BOOL;
 END_VAR
 
-Motor := (StartBtn OR Motor) AND NOT StopBtn;
-CanStart := NOT Motor;
+// Read the inputs
+t_bStartBtn := i_bStartBtn;
+t_bStopBtn := i_bStopBtn;
+t_fSetSpeed := i_fSetSpeed;
 
-IF Motor THEN
-    Speed := Speed + (SetSpeed - Speed) * 0.02;     // the motor speeds up slowly
+s_bMotor := (t_bStartBtn OR s_bMotor) AND NOT t_bStopBtn;
+t_bCanStart := NOT s_bMotor;
+
+IF s_bMotor THEN
+    s_fSpeed := s_fSpeed + (t_fSetSpeed - s_fSpeed) * 0.02;  // the motor speeds up slowly
 ELSE
-    Speed := Speed - Speed * 0.02;
+    s_fSpeed := s_fSpeed - s_fSpeed * 0.02;
 END_IF
+
+// Write the outputs
+q_bMotor := s_bMotor;
+q_bCanStart := t_bCanStart;
+q_fSpeed := s_fSpeed;
 END_PROGRAM
 ```
 
@@ -60,9 +83,9 @@ END_PROGRAM
 RUN;
 
 DASHBOARD 'My motor'
-  BUTTON 'Start'   : StartBtn;
-  BUTTON 'Stop'    : StopBtn;
-  LAMP   'Running' : Motor;
+  BUTTON 'Start'   : i_bStartBtn;
+  BUTTON 'Stop'    : i_bStopBtn;
+  LAMP   'Running' : q_bMotor;
 END_DASHBOARD
 ```
 
@@ -83,25 +106,25 @@ RUN;
 
 DASHBOARD 'My motor'
   GROUP 'Operation'
-    BUTTON 'Start'   : StartBtn (COLOR := GREEN, ENABLE := CanStart);
-    BUTTON 'Stop'    : StopBtn  (COLOR := RED);
-    LAMP   'Running' : Motor;
+    BUTTON 'Start'   : i_bStartBtn (COLOR := GREEN, ENABLE := q_bCanStart);
+    BUTTON 'Stop'    : i_bStopBtn  (COLOR := RED);
+    LAMP   'Running' : q_bMotor;
   END_GROUP
 
   GROUP 'Speed'
-    SLIDER 'Set speed'    : SetSpeed (MIN := 0, MAX := 100, UNIT := '%');
-    VALUE  'Actual speed' : Speed    (UNIT := '%', DECIMALS := 1);
+    SLIDER 'Set speed'    : i_fSetSpeed (MIN := 0, MAX := 100, UNIT := '%');
+    VALUE  'Actual speed' : q_fSpeed    (UNIT := '%', DECIMALS := 1);
   END_GROUP
 END_DASHBOARD
 ```
 
 - Options stand in brackets after the variable, separated by commas.
 - `GROUP` puts elements together in one box.
-- `ENABLE := CanStart` makes **Start** grey while the motor runs.
+- `ENABLE := q_bCanStart` makes **Start** grey while the motor runs.
 
 ### Step 6: Add a picture and a curve
 
-`MOTOR` shows a motor that turns as fast as `Speed` says.
+`MOTOR` shows a motor that turns as fast as `q_fSpeed` says.
 `TREND` draws up to three numbers over the last seconds.
 
 ```pascal
@@ -109,21 +132,21 @@ RUN;
 
 DASHBOARD 'My motor'
   GROUP 'Operation'
-    BUTTON 'Start'   : StartBtn (COLOR := GREEN, ENABLE := CanStart);
-    BUTTON 'Stop'    : StopBtn  (COLOR := RED);
-    LAMP   'Running' : Motor;
+    BUTTON 'Start'   : i_bStartBtn (COLOR := GREEN, ENABLE := q_bCanStart);
+    BUTTON 'Stop'    : i_bStopBtn  (COLOR := RED);
+    LAMP   'Running' : q_bMotor;
   END_GROUP
 
   GROUP 'Drive'
-    MOTOR 'Motor' : Motor (SPEED := Speed, MAX := 100, UNIT := '%');
+    MOTOR 'Motor' : q_bMotor (SPEED := q_fSpeed, MAX := 100, UNIT := '%');
   END_GROUP
 
   GROUP 'Speed'
-    SLIDER 'Set speed'    : SetSpeed (MIN := 0, MAX := 100, UNIT := '%');
+    SLIDER 'Set speed'    : i_fSetSpeed (MIN := 0, MAX := 100, UNIT := '%');
   END_GROUP
 
   GROUP 'Curve'
-    TREND : SetSpeed, Speed (UNIT := '%', SECONDS := 20, MIN := 0, MAX := 100);
+    TREND : i_fSetSpeed, q_fSpeed (UNIT := '%', SECONDS := 20, MIN := 0, MAX := 100);
   END_GROUP
 END_DASHBOARD
 ```
@@ -149,19 +172,31 @@ END_CONFIGURATION
 
 ```pascal
 PROGRAM PLC_PRG
+VAR_INPUT
+    i_bPowerOn : BOOL;    // written by the dashboard
+    i_bMoveBtn : BOOL;
+    i_fTarget  : LREAL := 300.0;
+END_VAR
 VAR
-    X       : AXIS_REF;             // the axis
-    power   : MC_Power;
-    move    : MC_MoveAbsolute;
-
-    PowerOn : BOOL;                 // written by the dashboard
-    MoveBtn : BOOL;
-    Target  : LREAL := 300.0;
+    s_fbAxisX : AXIS_REF;    // the axis
+    s_fbPower : MC_Power;
+    s_fbMove  : MC_MoveAbsolute;
+END_VAR
+VAR_TEMP
+    // Local copies of the inputs
+    t_bPowerOn : BOOL;
+    t_bMoveBtn : BOOL;
+    t_fTarget  : LREAL;
 END_VAR
 
-power(Axis := X, Enable := PowerOn);
-move(Axis := X, Execute := MoveBtn, Position := Target,
-     Velocity := 150.0, Acceleration := 500.0, Deceleration := 500.0);
+// Read the inputs
+t_bPowerOn := i_bPowerOn;
+t_bMoveBtn := i_bMoveBtn;
+t_fTarget := i_fTarget;
+
+s_fbPower(Axis := s_fbAxisX, Enable := t_bPowerOn);
+s_fbMove(Axis := s_fbAxisX, Execute := t_bMoveBtn, Position := t_fTarget,
+         Velocity := 150.0, Acceleration := 500.0, Deceleration := 500.0);
 END_PROGRAM
 ```
 
@@ -172,17 +207,17 @@ RUN;
 
 DASHBOARD 'My axis'
   GROUP 'Machine'
-    AXES : X (MIN := 0, MAX := 500, UNIT := 'mm');
+    AXES : s_fbAxisX (MIN := 0, MAX := 500, UNIT := 'mm');
   END_GROUP
 
   GROUP 'Operation'
-    SWITCH 'Power'  : PowerOn;
-    INPUT  'Target' : Target (MIN := 0, MAX := 500, UNIT := 'mm');
-    BUTTON 'Move'   : MoveBtn (COLOR := GREEN, ENABLE := power.Status);
+    SWITCH 'Power'  : i_bPowerOn;
+    INPUT  'Target' : i_fTarget (MIN := 0, MAX := 500, UNIT := 'mm');
+    BUTTON 'Move'   : i_bMoveBtn (COLOR := GREEN, ENABLE := s_fbPower.Status);
   END_GROUP
 
   GROUP 'State'
-    STATES 'Axis X' : X;
+    STATES 'Axis X' : s_fbAxisX;
   END_GROUP
 END_DASHBOARD
 ```
@@ -193,7 +228,7 @@ END_DASHBOARD
 
 ![Dashboard with a moving axis; the state diagram follows below](dashboard-axis.png)
 
-`power.Status` shows that you can also use the outputs of a function block.
+`s_fbPower.Status` shows that you can also use the outputs of a function block.
 
 A complete example with two synchronized axes is in [08_motion_dashboard.ipynb](../notebooks/08_motion_dashboard.ipynb).
 
@@ -229,7 +264,7 @@ The options of each element are in the [README](../README.md#dashboard).
 | `... must be of type BOOL, but it is LREAL` | The element does not fit the variable. See the table above |
 | `Expected ';'` | A line of the dashboard does not end with `;` |
 | The badge shows **STOP** and nothing reacts | Press **Run PLC** at the top of the dashboard |
-| A button has no effect | The program must read the variable. Look at it with `SHOW StartBtn;` |
+| A button has no effect | The program must read the variable. Look at it with `SHOW i_bStartBtn;` |
 | A switch jumps back | The program itself writes this variable in every cycle. Use a variable that only the dashboard writes |
 
 ## Use the dashboard from another notebook
@@ -238,6 +273,6 @@ The program and the dashboard can be in different notebooks. Leave the first not
 
 ```
 DASHBOARD 'Motor, second screen' ON MotorDemo
-  LAMP 'Running' : Motor;
+  LAMP 'Running' : q_bMotor;
 END_DASHBOARD
 ```

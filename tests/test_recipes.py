@@ -233,48 +233,48 @@ class Example(unittest.TestCase):
             for path, text in recipe.writes():
                 plc.set(path, parse_value(plc._resolve(path)[3], text, plc.enums))
             plc.scan()
-            self.assertTrue(plc.get("RecipeOk"), plc.get("Message"))
-            plc.set("Start", True)
+            self.assertTrue(plc.get("t_bRecipeOk"), plc.get("s_sMessage"))
+            plc.set("i_bStart", True)
             got, before, hottest, perfume_at = {}, 0.0, 0.0, 0.0
             for n in range(6000):
                 plc.scan()
-                plc.set("Start", False)
-                level = plc.get("Level")
+                plc.set("i_bStart", False)
+                level = plc.get("s_fLevel")
                 for valve in ("Water", "Surfactant", "Care", "Perfume"):
-                    if plc.get(valve + "Valve"):
+                    if plc.get(f"q_b{valve}Valve"):
                         got[valve] = got.get(valve, 0.0) + level - before
                         if valve == "Perfume":
-                            perfume_at = max(perfume_at, plc.get("Temperature"))
-                before, hottest = level, max(hottest, plc.get("Temperature"))
-                if plc.get("Batches"):
+                            perfume_at = max(perfume_at, plc.get("s_fTemperature"))
+                before, hottest = level, max(hottest, plc.get("s_fTemperature"))
+                if plc.get("s_nBatches"):
                     break
-            self.assertEqual((plc.state, plc.get("Batches"), level, plc.get("CanLoad")), ("RUN", 1, 0.0, True))
+            self.assertEqual((plc.state, plc.get("s_nBatches"), level, plc.get("s_bCanLoad")), ("RUN", 1, 0.0, True))
             for valve, kg in got.items():
-                self.assertAlmostEqual(kg, plc.get(valve + "Kg"), 2)
+                self.assertAlmostEqual(kg, plc.get(f"s_f{valve}Kg"), 2)
             self.assertEqual(len(got), 4)
-            self.assertAlmostEqual(hottest, plc.get("MixTemp"), delta=0.2)
+            self.assertAlmostEqual(hottest, plc.get("s_fMixTemp"), delta=0.2)
             self.assertLessEqual(perfume_at, 35.0)
-        plc.set("WaterKg", 990.0)
-        plc.set("Start", True)
+        plc.set("s_fWaterKg", 990.0)
+        plc.set("i_bStart", True)
         plc.scan()
-        self.assertEqual((plc.get("Running"), plc.get("Message")), (False, "More than 1000 kg"))
+        self.assertEqual((plc.get("s_bRunning"), plc.get("s_sMessage")), (False, "More than 1000 kg"))
         # Stop keeps the batch, Discard empties the vessel without counting
-        plc.set("WaterKg", 300.0)
+        plc.set("s_fWaterKg", 300.0)
         plc.scan()
-        plc.set("Start", False)
+        plc.set("i_bStart", False)
         for _ in range(100):
             plc.scan()
-        plc.set("Stop", True)
+        plc.set("i_bStop", True)
         plc.scan()
-        plc.set("Stop", False)
-        level = plc.get("Level")
+        plc.set("i_bStop", False)
+        level = plc.get("s_fLevel")
         for _ in range(100):
             plc.scan()
-        self.assertEqual((plc.get("Level"), plc.get("WaterValve"), plc.get("CanLoad")), (level, False, False))
-        plc.set("Discard", True)
+        self.assertEqual((plc.get("s_fLevel"), plc.get("q_bWaterValve"), plc.get("s_bCanLoad")), (level, False, False))
+        plc.set("i_bDiscard", True)
         for _ in range(500):
             plc.scan()
-        self.assertEqual((plc.get("Level"), plc.get("Batches"), plc.get("CanLoad")), (0.0, 1, True))
+        self.assertEqual((plc.get("s_fLevel"), plc.get("s_nBatches"), plc.get("s_bCanLoad")), (0.0, 1, True))
         book = RecipeBook(folder / "plc-recipes")                            # the first saved ones are those of the cell
         self.assertEqual(book.load("Shampoo_Classic", 2)[0].writes(), project.recipes["SHAMPOO_CLASSIC"].writes())
 

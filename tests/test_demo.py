@@ -1,4 +1,5 @@
 """The demo page: up to date, and its notebooks run in the layer that replaces Jupyter."""
+import ast
 import hashlib
 import json
 import subprocess
@@ -37,7 +38,7 @@ async def main():
             for value in (True, False):
                 browser.receive(board, json.dumps(dict(type="write", element=0, value=value, id=1, view="v")))
             await asyncio.sleep(0.4)
-            report["motor"]["running"] = browser.Client("t").call("read", name="MotorDemo", paths=["Motor"])["variables"]
+            report["motor"]["running"] = browser.Client("t").call("read", name="MotorDemo", paths=["q_bMotor"])["variables"]
         events.clear()
         if book["name"] == "12_profinet_capper":     # the network of the notebook before now finds its device
             await asyncio.sleep(1.5)
@@ -78,6 +79,21 @@ class DemoPage(unittest.TestCase):
             self.assertIn(mark, page.read_text(encoding="utf-8"), f"{page.name} is outdated. See demo/build.py")
         version = hashlib.sha256(build.LIBRARY_FILE.read_bytes()).hexdigest()[:12]
         self.assertIn(f"python.zip?v={version}", build.WEBSITE.read_text(encoding="utf-8"))
+
+    def test_library_has_every_module(self):
+        """The page loads only the modules of the list. On this computer all others exist too, so no other test would notice."""
+        listed = {n.removesuffix(".pyc").removesuffix("/__init__").replace("/", ".") for n in build.read(build.DEMO / "python_modules.txt").split()}
+        listed |= {"sys", "os", "math", "time", "itertools", "plc_notebook"}                  # already in the page, or the package itself
+        elsewhere = {"IPython.display", "anywidget", "ipykernel.ipkernel", "ipywidgets", "jupyter_core.paths", "traitlets", "fcntl", "msvcrt",
+                     "plc_notebook.kernel"}                                                   # only used in Jupyter
+        for name, source in build.package_files().items():
+            used = set()
+            for n in ast.walk(ast.parse(source)):
+                if isinstance(n, ast.Import):
+                    used |= {a.name for a in n.names}
+                elif isinstance(n, ast.ImportFrom) and not n.level:
+                    used.add(n.module)
+            self.assertEqual(used - listed - elsewhere, set(), name)
 
     def test_all_notebooks_run(self):
         books = build.notebooks()

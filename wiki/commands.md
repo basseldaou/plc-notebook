@@ -9,10 +9,10 @@ A cell holds either parts of the program or commands. Commands take effect at on
 | `STOP;` | Stops it. The values stay |
 | `RESET;` | Initial values, then STOP |
 | `STEP 10;` | Runs exactly 10 cycles. Only in STOP |
-| `Speed := 50.0;` | Writes a value into a variable |
-| `SHOW Motor, Speed;` | Prints values. Without names: all variables |
+| `s_fSpeed := 50.0;` | Writes a value into a variable |
+| `SHOW q_bMotor, s_fSpeed;` | Prints values. Without names: all variables |
 | `CONNECT;` | Opens a table with all variables, see [Watch signals](signals#the-table-of-all-variables) |
-| `TRACE Motor, Speed;` | Opens the [signal viewer](signals#signal-viewer) |
+| `TRACE q_bMotor, s_fSpeed;` | Opens the [signal viewer](signals#signal-viewer) |
 | `LOAD Shampoo_500ml;` | Loads a [recipe](recipes) |
 | `CAPTURE Line;` | Opens the [telegram viewer](networks#telegram-viewer) of a network |
 | `DASHBOARD … END_DASHBOARD` | Shows an [operator screen](dashboard) |
@@ -25,14 +25,27 @@ With `STEP` you test a program exactly, without having to be quick. A program wi
 
 ```st
 PROGRAM PLC_PRG
+VAR_INPUT
+    i_bStartBtn : BOOL;
+END_VAR
+VAR_OUTPUT
+    q_bMotor : BOOL;
+END_VAR
 VAR
-    StartBtn : BOOL;
-    Motor    : BOOL;
-    delay    : TON;
+    s_fbDelay : TON;
+END_VAR
+VAR_TEMP
+    // Local copies of the inputs
+    t_bStartBtn : BOOL;
 END_VAR
 
-delay(IN := StartBtn, PT := T#3s);
-Motor := delay.Q;
+// Read the inputs
+t_bStartBtn := i_bStartBtn;
+
+s_fbDelay(IN := t_bStartBtn, PT := T#3s);
+
+// Write the outputs
+q_bMotor := s_fbDelay.Q;
 END_PROGRAM
 ```
 
@@ -41,16 +54,16 @@ Now the test, in a second cell:
 ```st
 STOP;
 RESET;
-StartBtn := TRUE;
+i_bStartBtn := TRUE;
 STEP 300;
-SHOW Motor, delay.ET;
+SHOW q_bMotor, s_fbDelay.ET;
 STEP 1;
-SHOW Motor, delay.ET;
+SHOW q_bMotor, s_fbDelay.ET;
 ```
 
 One cycle takes 10 ms, so 300 cycles are just under the 3 seconds: the timer begins to count in the first cycle. After one more cycle the motor runs. The result is the same every time.
 
-Add `TRACE StartBtn, delay.ET, Motor;` to see the test as a diagram.
+Add `TRACE i_bStartBtn, s_fbDelay.ET, q_bMotor;` to see the test as a diagram.
 
 ## Connect to another PLC
 

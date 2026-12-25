@@ -2,7 +2,7 @@
 import re
 
 from . import motion
-from .library import BUILTINS, PRIM_ALL, PRIM_INT, STD_FBS, _f32, pyname
+from .library import BUILTINS, OPERATORS, PARAMETERS, PIN_ALIASES, PRIM_ALL, PRIM_INT, STD_FBS, _f32, pyname
 from .parser import Node, STCompileError, STError, parse_st
 
 # ════════════════════════════════════════════════════════════════════════════
@@ -13,12 +13,59 @@ from .parser import Node, STCompileError, STError, parse_st
 #  line came from which ST line so run-time faults can be reported against ST.
 # ════════════════════════════════════════════════════════════════════════════
 class Sym:
-    __slots__ = ("name", "py", "type", "kind", "const", "addr", "init", "line", "text", "retain", "static")
+    __slots__ = ("name", "py", "type", "kind", "const", "addr", "init", "line", "text", "retain", "static",
+                 "temp", "edge")
 
-    def __init__(self, name, type, kind, const=False, addr=None, init=None, line=0, text=None, retain=False, static=False):
+    def __init__(self, name, type, kind, const=False, addr=None, init=None, line=0, text=None, retain=False, static=False,
+                 temp=False, edge=None):
         self.name, self.py, self.type, self.kind = name, pyname(name), type, kind
         self.const, self.addr, self.init, self.line = const, addr, init, line
         self.text, self.retain, self.static = text or name, retain, static
+        self.temp, self.edge = temp, edge
+
+
+# A resolved type is a tuple:
+#   ("prim", name [, STRING length or None, start value])   ("enum", name [, start value])   ("struct", name [, start value])
+#   ("array", low, high, element type [, start value])      ("fb", name)                     ("itf", name)
+# Start values are code; a type has one of its own if it was declared with one: TYPE Speed : INT := 5; END_TYPE
+DATES = {"DATE": "date", "TOD": "tod", "DT": "dt"}
+SMALL = ("prim", "enum", "itf")             # handed over by value; arrays and structures by reference
+
+
+def bare(t):
+    """The type without start value and string length, to compare types."""
+    if t is None or t[0] in ("fb", "itf"):
+        return t
+    return ("array", t[1], t[2], bare(t[3])) if t[0] == "array" else t[:2]
+
+
+def start_of(t):
+    n = {"array": 4, "prim": 3}.get(t[0], 2)
+    return t[n] if len(t) > n else None
+
+
+def with_start(t, code):
+    if t[0] == "prim":
+        return ("prim", t[1], t[2] if len(t) > 2 else None, code)
+    return t[:4 if t[0] == "array" else 2] + (code,)
+
+
+def mask_of(t):
+    """All bits of an unsigned or bit type, otherwise None."""
+    return PRIM_INT[t[1]][1] if t and t[0] == "prim" and t[1] in PRIM_INT and PRIM_INT[t[1]][0] == 0 else None
+
+
+def wider(a, b):
+    """Type of a calculation with values of type a and b; None is an untyped literal."""
+    if a is None or b is None:
+        return bare(a or b)
+    if a[0] != "prim" or b[0] != "prim":
+        return None
+    order = [n for n in PRIM_INT] + ["REAL", "LREAL"]
+    if a[1] in order and b[1] in order:
+        size = lambda n: (n in ("REAL", "LREAL"), n == "LREAL" or n in PRIM_INT and PRIM_INT[n][1] - PRIM_INT[n][0])
+        return bare(max(a, b, key=lambda t: size(t[1])))
+    return bare(a) if a[1] == b[1] else None
 
 
 def tkind(t):
@@ -33,6 +80,7 @@ def tkind(t):
         if n in ("REAL", "LREAL"): return "real"
         if n in ("TIME", "LTIME"): return "time"
         if n == "STRING": return "str"
+        if n in DATES: return DATES[n]
     if c == "enum":
         return "int"
     return "obj"
@@ -44,14 +92,15 @@ def tstr(t):
     if c == "enum": return "ENUM:" + t[1]
     if c == "fb": return "FB:" + t[1]
     if c == "itf": return "ITF:" + t[1]
+    if c == "struct": return "ST:" + t[1]
     return "ARRAY"
 
 
 def tdisp(t, kind):
     if t is not None:
-        return {"prim": lambda: t[1], "enum": lambda: t[1], "fb": lambda: t[1],
-                "itf": lambda: t[1], "array": lambda: "ARRAY"}[t[0]]()
-    return {"bool": "BOOL", "int": "INT", "real": "REAL", "time": "TIME", "str": "STRING"}.get(kind, kind)
+        return "ARRAY" if t[0] == "array" else t[1]
+    return {"bool": "BOOL", "int": "INT", "real": "REAL", "time": "TIME", "str": "STRING",
+            "date": "DATE", "tod": "TIME_OF_DAY", "dt": "DATE_AND_TIME"}.get(kind, kind)
 
 
 class Scope:
@@ -59,6 +108,7 @@ class Scope:
         self.kind, self.name, self.syms = kind, name, syms or {}
         self.fb = fb                    # function block whose methods and properties are visible by name
         self.outer = outer or {}        # inside a method: the variables of its function block
+        self.result = ""                # inside a function or method: code of the value it returns
 
 
 class Compiler:
@@ -73,6 +123,8 @@ class Compiler:
         self.scope = None
         self.io = []
         self.prog_names, self.fb_names = [], set(STD_FBS)
+        self.types, self.structs = {}, {}           # names from TYPE that are no enumerations: node; elements
+        self.resolving = []
 
     # ── infrastructure ───────────────────────────────────────────────────
     def err(self, msg, line=0, col=0, code="C0018"):
@@ -90,7 +142,6 @@ class Compiler:
         return Compiler._Indent(self)
 
     def block(self, body):
-        n0 = len(self.lines)
         with self.indent():
             n1 = len(self.lines)
             for s in body:
@@ -103,12 +154,33 @@ class Compiler:
         if tn[0] == "array":
             if tn[2] < tn[1]:
                 self.err(f"Array upper bound {tn[2]} is below lower bound {tn[1]}", line, code="C0045")
-            return ("array", tn[1], tn[2], self.resolve_type(tn[3], line))
+            el = self.resolve_type(tn[3], line)
+            return ("array", tn[1], tn[2], el)
+        if len(tn) == 4:                                    # subrange
+            if tn[1] not in PRIM_INT:
+                self.err(f"A range such as ({tn[2]}..{tn[3]}) needs an integer type", line, code="C0045")
+            elif not PRIM_INT[tn[1]][0] <= tn[2] <= tn[3] <= PRIM_INT[tn[1]][1]:
+                self.err(f"The range {tn[2]}..{tn[3]} does not fit into {tn[1]}", line, code="C0045")
+            return ("prim", tn[1], None, str(tn[2]) if tn[2] > 0 or tn[3] < 0 else None)
+        if len(tn) == 3:
+            return ("prim", "STRING", tn[2], None)
         name = tn[1]
         if name in PRIM_ALL: return ("prim", name)
         if name in self.enums: return ("enum", name)
         if name in self.fb_names: return ("fb", name)
         if name in self.itfs: return ("itf", name)
+        if name in self.structs: return ("struct", name)
+        if name in self.types:
+            node = self.types[name]
+            if name in self.resolving:
+                self.err(f"Type '{node.text}' contains itself", node.line, code="C0045")
+                return ("prim", "INT")
+            self.resolving.append(name)
+            ty = self.resolve_type(node.type, node.line)
+            if node.init is not None:
+                ty = with_start(ty, self.init_value(ty, node.init, node.text, node.line))
+            self.resolving.pop()
+            return ty
         self.err(f"Unknown type '{name}'", line, code="C0040")
         return ("prim", "INT")
 
@@ -118,13 +190,20 @@ class Compiler:
             if d.name in syms:
                 self.err(f"Duplicate identifier '{d.text}'", d.line, code="C0021")
             ty = self.resolve_type(d.type, d.line)
+            if d.section == "external":                     # the variable itself is in VAR_GLOBAL
+                g = self.global_syms.get(d.name)
+                if g is None:
+                    self.err(f"There is no VAR_GLOBAL '{d.text}'", d.line, code="C0018")
+                elif bare(g.type) != bare(ty):
+                    self.err(f"'{d.text}' is {tdisp(g.type, '')} in VAR_GLOBAL, not {tdisp(ty, '')}", d.line, code="C0032")
+                continue
             kind = "global" if scope_kind == "global" else d.section
             if d.const:
                 kind = "global" if scope_kind == "global" else kind
             if d.addr and ty[0] != "prim":
                 self.err("Direct addresses (AT) are only allowed on simple types", d.line)
             syms[d.name] = Sym(d.name, ty, kind, const=d.const, addr=d.addr, init=d.init, line=d.line,
-                               text=d.text, retain=d.retain, static=d.static)
+                               text=d.text, retain=d.retain, static=d.static, temp=d.temp, edge=d.edge)
         return syms
 
     def lookup(self, name):
@@ -144,8 +223,11 @@ class Compiler:
     # default / initial values
     def default_code(self, t):
         c = t[0]
+        if start_of(t) is not None:
+            return start_of(t)
         if c == "prim":
             n = t[1]
+            if n in DATES: return "0"
             if n == "BOOL": return "False"
             if n in PRIM_INT or n in ("TIME", "LTIME"): return "0"
             if n in ("REAL", "LREAL"): return "0.0"
@@ -156,53 +238,79 @@ class Compiler:
             return f"FB_{t[1]}(_rt)"
         if c == "itf":
             return "None"
+        if c == "struct":
+            return f"ST_{t[1]}(_rt)"
         return f"PLCArray({t[1]}, {t[2]}, [], {tstr(t[3])!r}, lambda: {self.default_code(t[3])})"
 
     def init_code(self, sym):
-        t, init = sym.type, sym.init
-        if init is None:
-            return self.default_code(t)
+        if sym.init is None:
+            return self.default_code(sym.type)
+        return self.init_value(sym.type, sym.init, sym.text, sym.line)
+
+    def init_value(self, t, init, text, line):
+        """Code for the start value init of something with type t."""
         if t[0] == "array":
             if init.k != "arrinit":
-                self.err(f"'{sym.text}' is an array and needs an initialiser like [1, 2, 3]", sym.line)
+                self.err(f"'{text}' is an array and needs an initialiser like [1, 2, 3]", line)
                 return self.default_code(t)
-            if len(init.items) > t[2] - t[1] + 1:
-                self.err(f"Too many initial values for array '{sym.text}'", sym.line)
-            items = []
-            for it in init.items:
-                c, k, ty = self.expr(it)
-                self.check_assign(t[3], k, ty, sym.line)
-                items.append(self.coerce(c, k, t[3]))
+            items, el, size = init.items, t[3], t[2] - t[1] + 1
+            if el[0] == "array" and items and all(i.k != "arrinit" for i in items):       # [1, 2, 3, 4] for [1..2, 1..2]
+                step = el[2] - el[1] + 1
+                while el[3][0] == "array":
+                    el = el[3]
+                    step *= el[2] - el[1] + 1
+                items = [Node("arrinit", line, items=items[i:i + step]) for i in range(0, len(items), step)]
+            if len(items) > size:
+                self.err(f"Too many initial values for array '{text}'", line)
+            items = [self.init_value(t[3], i, text, line) for i in items]
             return (f"PLCArray({t[1]}, {t[2]}, [{', '.join(items)}], {tstr(t[3])!r}, "
                     f"lambda: {self.default_code(t[3])})")
+        if t[0] == "struct":
+            if init.k != "structinit":
+                self.err(f"'{text}' is a structure and needs start values like (x := 1, y := 2)", line)
+                return self.default_code(t)
+            fields, values = self.structs[t[1]]["fields"], []
+            for name, value in init.fields:
+                f = fields.get(name.u)
+                if f is None:
+                    self.err(f"'{name.text}' is not an element of '{self.structs[t[1]]['text']}'", name.line, name.col, "C0040")
+                    continue
+                values.append(f"{f.py}={self.init_value(f.type, value, name.text, line)}")
+            return f"{self.default_code(t[:2])}.init({', '.join(values)})"
         if t[0] == "fb":
-            self.err(f"Function block instance '{sym.text}' cannot have an initial value", sym.line)
+            self.err(f"Function block instance '{text}' cannot have an initial value", line)
             return self.default_code(t)
         if t[0] == "itf":
-            self.err(f"Assign interface variable '{sym.text}' in the program code", sym.line)
+            self.err(f"Assign interface variable '{text}' in the program code", line)
             return self.default_code(t)
-        if init.k == "arrinit":
-            self.err(f"'{sym.text}' is not an array", sym.line)
+        if init.k in ("arrinit", "structinit"):
+            self.err(f"'{text}' is not {'an array' if init.k == 'arrinit' else 'a structure'}", line)
             return self.default_code(t)
         c, k, ty = self.expr(init)
-        self.check_assign(t, k, ty, sym.line)
+        self.check_assign(t, k, ty, line)
         return self.coerce(c, k, t)
 
     # ── type checking & coercion ─────────────────────────────────────────
     def check_assign(self, tty, k, ety, line, what="assign"):
         tk = tkind(tty)
-        if tty is None or k in ("unk", "obj") and tk != "obj":
+        if tty is None or k == "unk" and tk != "obj":
             return
-        bad = {"bool": ("int", "real", "time", "str"),
-               "int": ("real", "str", "bool", "time"),
-               "real": ("str", "bool", "time"),
-               "time": ("bool", "str", "real"),
-               "str": ("bool", "int", "real", "time"),
-               "obj": ("bool", "int", "real", "time", "str")}.get(tk, ())
-        if k in bad:
+        dates = ("date", "tod", "dt")
+        bad = {"bool": ("int", "real", "time", "str", "obj", *dates),
+               "int": ("real", "str", "bool", "time", "obj", *dates),
+               "real": ("str", "bool", "time", "obj", *dates),
+               "time": ("bool", "str", "real", "obj", *dates),
+               "str": ("bool", "int", "real", "time", "obj", *dates),
+               "obj": ("bool", "int", "real", "time", "str", *dates)}.get(tk) or \
+            [x for x in ("bool", "int", "real", "time", "str", "obj", *dates) if x != tk]
+        if k in bad or tk == "obj" and tty[0] == "struct" and bare(ety) != bare(tty):
             self.err(f"Cannot convert type '{tdisp(ety, k)}' to type '{tdisp(tty, tk)}'", line, code="C0032")
-        elif tk == "obj" and tty[0] == "array" and not (ety and ety[0] == "array"):
-            self.err("Cannot assign to an array / function block as a whole", line, code="C0032")
+        elif tk == "obj" and tty[0] == "array":
+            if not (ety and ety[0] == "array"):
+                self.err("Cannot assign to an array / function block as a whole", line, code="C0032")
+            elif tty[1] is not None and ety[2] - ety[1] != tty[2] - tty[1] or tkind(ety[3]) != tkind(tty[3]):
+                self.err(f"The arrays do not fit together: [{ety[1]}..{ety[2]}] OF {tdisp(ety[3], '')} and "
+                         f"[{tty[1]}..{tty[2]}] OF {tdisp(tty[3], '')}", line, code="C0032")
 
     def to_interface(self, tty, code, k, ety, line):
         """Code for a value that goes into an interface variable; checks that the block implements it."""
@@ -250,7 +358,7 @@ class Compiler:
         return f"{obj}.get_{p['name'].lower()}()", tkind(p["type"]), p["type"], marker
 
     def need_bool(self, k, ty, line):
-        if k in ("int", "real", "time", "str"):
+        if k not in ("bool", "unk"):
             self.err(f"Cannot convert type '{tdisp(ty, k)}' to type 'BOOL' (a condition must be BOOL)", line, code="C0032")
 
     def coerce(self, code, kind, ty):
@@ -274,8 +382,10 @@ class Compiler:
                 return repr(float(code)) if lit else f"float({code})"
             if n in ("TIME", "LTIME"):
                 return code if kind in ("time", "int") else f"_cv_TIME({code})"
+            if n == "STRING" and len(ty) > 2 and ty[2]:
+                return f"{code}[:{ty[2]}]"
             return code
-        if c == "array":
+        if c in ("array", "struct"):
             return f"{code}.copy()"
         return code
 
@@ -291,6 +401,9 @@ class Compiler:
                 return self.ref(sym), tkind(sym.type), sym.type, sym
             if n.name in self.enum_consts:
                 en, val = self.enum_consts[n.name]
+                if val is None:
+                    self.err(f"'{n.text}' is in more than one enumeration. Write {en}#{n.name}", n.line, getattr(n, "col", 0), "C0018")
+                    return "0", "unk", None, None
                 return str(val), "int", ("enum", en), None
             if n.name in self.prog_names:
                 return f"_progs[{n.name!r}]", "obj", ("fb", n.name), None
@@ -298,7 +411,11 @@ class Compiler:
             return "0", "unk", None, None
         if n.k == "member":
             o = n.obj
-            if o.k == "var" and o.name in self.enums and not self.lookup(o.name):
+            only = getattr(n, "enum_only", False)
+            if only and o.name not in self.enums:
+                self.err(f"Unknown enumeration '{o.text}'", n.line, o.col, "C0040")
+                return "0", "unk", None, None
+            if o.k == "var" and o.name in self.enums and (only or not self.lookup(o.name)):
                 val = self.enums[o.name].get(n.name)
                 if val is None:
                     self.err(f"'{n.text}' is not a member of enumeration '{o.text}'", n.line, n.col)
@@ -310,32 +427,77 @@ class Compiler:
             if ty[0] == "itf":
                 self.err(f"Interface '{self.itfs[ty[1]]['text']}' has no property '{n.text}'", n.line, n.col, "C0040")
                 return "0", "unk", None, None
+            if ty[0] == "struct":
+                f = self.structs[ty[1]]["fields"].get(n.name)
+                if f is None:
+                    self.err(f"'{n.text}' is not an element of '{self.structs[ty[1]]['text']}'", n.line, n.col, "C0040")
+                    return "0", "unk", None, None
+                return f"{code}.{f.py}", tkind(f.type), f.type, base
             if ty[0] != "fb":
                 self.err(f"'{o.text if o.k == 'var' else 'expression'}' has no members (it is not a "
-                         f"function block or program)", n.line, n.col, "C0040")
+                         f"function block, program or structure)", n.line, n.col, "C0040")
                 return "0", "unk", None, None
             sig = self.fb_sigs[ty[1]]
-            m = sig["members"].get(n.name)
-            if m is None or (sig["kind"] == "FUNCTION_BLOCK" and n.name not in sig["public"]):
+            name = sig.get("alias", {}).get(n.name, n.name)
+            m = sig["members"].get(name)
+            if m is None or (sig["kind"] == "FUNCTION_BLOCK" and name not in sig["public"]):
                 self.err(f"'{n.text}' is not an input/output of '{ty[1]}'", n.line, n.col, "C0040")
                 return "0", "unk", None, None
-            return f"{code}.{pyname(n.name)}", tkind(m), m, base
+            return f"{code}.{pyname(name)}", tkind(m), m, base
         if n.k == "index":
             code, kind, ty, base = self.designator(n.obj)
             if ty is None:
                 return "0", "unk", None, None
-            if ty[0] != "array":
-                self.err("Index operator applied to something that is not an array", n.line, n.col)
-                return "0", "unk", None, None
-            if len(n.idx) != 1:
-                self.err("Multi-dimensional arrays are not supported", n.line)
-            ic, ik, ity = self.expr(n.idx[0])
-            if ik in ("real", "str", "bool", "time"):
-                self.err(f"Array index must be an integer, not {tdisp(ity, ik)}", n.line)
-            et = ty[3]
-            return f"{code}[{ic}]", tkind(et), et, base
+            for i in n.idx:
+                if ty[0] != "array":
+                    self.err("Index operator applied to something that is not an array" if i is n.idx[0] else
+                             "More indices than the array has dimensions", n.line, n.col)
+                    return "0", "unk", None, None
+                keep, self.captured = self.captured, None
+                ic, ik, ity = self.expr(i)
+                self.captured = keep
+                if ik not in ("int", "unk"):
+                    self.err(f"Array index must be an integer, not {tdisp(ity, ik)}", n.line)
+                if keep is not None and not re.fullmatch(r"-?\d+", ic):
+                    keep.append(f"({(t := self.temp())} := {ic})")
+                    ic = t
+                code, ty = f"{code}[{ic}]", ty[3]
+            return code, tkind(ty), ty, base
         self.err("Invalid target", n.line)
         return "0", "unk", None, None
+
+    captured = None
+
+    def temp(self):
+        self.tmp += 1
+        return f"_t{self.tmp}"
+
+    def place(self, n, what):
+        """A variable that a call writes to -> (code before the call, code, kind, type, write(value) -> code).
+
+        Array indices are calculated once, before the call, so that the value goes back where it came from."""
+        if n.k not in ("var", "member", "index"):
+            self.err(f"{what} needs a variable, not a value", n.line, code="C0032")
+            return [], "0", "unk", None, lambda v: v
+        keep, self.captured = self.captured, []
+        code, kind, ty, base = self.designator(n)
+        before, self.captured = self.captured, keep
+        if ty is not None and (base.const if base is not None else re.fullmatch(r"-?\d+", code)):
+            self.err(f"{what} needs a variable that can be written, not '{getattr(n, 'text', 'this')}'", n.line, code="C0032")
+
+        def write(value):
+            if ty is None:
+                return value
+            if ty[0] not in SMALL:
+                return f"{code}.assign({value})"
+            if code[-1] == "]":
+                i = code.rindex("[")
+                return f"{code[:i]}.__setitem__({code[i + 1:-1]}, {value})"
+            if "." in code:
+                owner, attr = code.rsplit(".", 1)
+                return f"setattr({owner}, {attr!r}, {value})"
+            return f"({code} := {value})"
+        return before, code, kind, ty, write
 
     # ── expressions ──────────────────────────────────────────────────────
     def expr(self, n):
@@ -351,6 +513,10 @@ class Compiler:
             return repr(n.val), "str", ("prim", "STRING")
         if k == "time":
             return str(n.val), "time", ("prim", "TIME")
+        if k == "date":
+            return str(n.val), DATES[n.type], ("prim", n.type)
+        if k == "typed":
+            return self.typed(n)
         if k in ("var", "member", "index"):
             c, kind, ty, _ = self.designator(n)
             return c, kind, ty
@@ -363,8 +529,10 @@ class Compiler:
                     self.err(f"Operator '-' cannot be applied to {tdisp(ty, kind)}", n.line)
                 return f"(-{c})", kind, ty
             if kind == "bool": return f"(not {c})", "bool", ty
-            if kind == "int": return f"(~{c})", "int", ty
-            if kind in ("real", "str", "time"):
+            if kind == "int":
+                mask = mask_of(ty)
+                return (f"(~{c})" if mask is None else f"(~{c} & {mask})"), "int", bare(ty)
+            if kind != "unk":
                 self.err(f"Operator 'NOT' cannot be applied to {tdisp(ty, kind)}", n.line)
             return f"_not({c})", "unk", None
         if k == "bin":
@@ -372,25 +540,48 @@ class Compiler:
         self.err(f"Unsupported expression ({k})", n.line)
         return "0", "unk", None
 
+    def typed(self, n):
+        """INT#5, WORD#16#00FF, BOOL#1"""
+        ty, v = n.type, n.val
+        t = ("prim", ty)
+        kind = tkind(t)
+        if ty not in PRIM_ALL:
+            self.err(f"Unknown type '{n.text.split('#')[0]}'", n.line, n.col, "C0040")
+        elif kind == "int" and type(v) is int:
+            if not PRIM_INT[ty][0] <= v <= PRIM_INT[ty][1]:
+                self.err(f"{n.text} is outside the range of {ty}", n.line, n.col, "C0032")
+            return str(v), kind, t
+        elif kind == "real" and type(v) in (int, float):
+            return self.coerce(repr(float(v)), kind, t), kind, t
+        elif kind == "bool" and v in (0, 1) and type(v) in (bool, int):
+            return str(bool(v)), kind, t
+        elif kind == "str" and isinstance(v, str):
+            return repr(v), kind, t
+        else:
+            self.err(f"{n.text} is not a {ty} value", n.line, n.col, "C0032")
+        return "0", "unk", None
+
     def binary(self, n):
-        op = n.op
-        lc, lk, lt = self.expr(n.l)
-        rc, rk, rt = self.expr(n.r)
+        return self.operate(n.op, self.expr(n.l), self.expr(n.r), n)
+
+    def operate(self, op, left, right, n):
+        lc, lk, lt = left
+        rc, rk, rt = right
         pyop = {"=": "==", "<>": "!="}.get(op, op)
         if op in ("=", "<>", "<", ">", "<=", ">="):
-            if (lk == "str") != (rk == "str") and "unk" not in (lk, rk):
+            if any((lk == x) != (rk == x) for x in ("str", "date", "tod", "dt")) and "unk" not in (lk, rk):
                 self.err(f"Cannot compare {tdisp(lt, lk)} with {tdisp(rt, rk)}", n.line, n.col, "C0032")
             itf = next((t for t in (lt, rt) if t is not None and t[0] == "itf"), None)
             if itf and op in ("=", "<>"):        # itf <> 0, or: do both refer to the same block?
-                left = self.to_interface(itf, lc, lk, lt, n.line)
-                right = self.to_interface(itf, rc, rk, rt, n.line)
-                return f"({left} {'is' if op == '=' else 'is not'} {right})", "bool", ("prim", "BOOL")
+                a = self.to_interface(itf, lc, lk, lt, n.line)
+                b = self.to_interface(itf, rc, rk, rt, n.line)
+                return f"({a} {'is' if op == '=' else 'is not'} {b})", "bool", ("prim", "BOOL")
             if "obj" in (lk, rk):
-                self.err("Function blocks / arrays cannot be compared", n.line, n.col, "C0032")
+                self.err("Function blocks, arrays and structures cannot be compared", n.line, n.col, "C0032")
             return f"({lc} {pyop} {rc})", "bool", ("prim", "BOOL")
         if op in ("AND", "OR", "XOR"):
             for kk, tt in ((lk, lt), (rk, rt)):
-                if kk in ("real", "str", "time", "obj"):
+                if kk not in ("bool", "int", "unk"):
                     self.err(f"Operator '{op}' cannot be applied to {tdisp(tt, kk)}", n.line, n.col, "C0032")
             if lk == rk == "bool":
                 if op == "XOR":
@@ -399,8 +590,16 @@ class Compiler:
             if "unk" in (lk, rk):
                 return f"_{op.lower()}({lc}, {rc})", "unk", None
             sym = {"AND": "&", "OR": "|", "XOR": "^"}[op]
-            return f"({lc} {sym} {rc})", "int", None
+            return f"({lc} {sym} {rc})", "int", wider(lt, rt)
         # arithmetic
+        days = ("date", "tod", "dt")
+        if lk in days or rk in days:
+            if op == "-" and lk == rk:
+                return f"({lc} - {rc})", "time", ("prim", "TIME")
+            if op in ("+", "-") and lk in ("tod", "dt") and rk == "time":
+                return (f"(({lc} {op} {rc}) % 86400000)" if lk == "tod" else f"({lc} {op} {rc})"), lk, bare(lt)
+            self.err(f"Operator '{op}' cannot be applied to {tdisp(lt, lk)} and {tdisp(rt, rk)}", n.line, n.col, "C0032")
+            return "0", "unk", None
         for kk, tt in ((lk, lt), (rk, rt)):
             if kk in ("bool", "str", "obj"):
                 self.err(f"Operator '{op}' cannot be applied to {tdisp(tt, kk)}", n.line, n.col, "C0032")
@@ -412,14 +611,14 @@ class Compiler:
             res = "int"
         else:
             res = "unk"
-        rty = None
+        rty = wider(lt, rt) if lk == rk else bare(lt if lk == res else rt) if res != "unk" else None
         if op in ("+", "-", "*"):
             return f"({lc} {op} {rc})", res, rty
         if op == "/":
             fn = "_fdiv" if res == "real" else "_idiv" if (lk == rk == "int") else "_div"
             return f"{fn}({lc}, {rc})", res, rty
         if op == "MOD":
-            return f"_mod({lc}, {rc})", ("int" if res != "unk" else "unk"), None
+            return f"_mod({lc}, {rc})", ("int" if res != "unk" else "unk"), rty if res == "int" else None
         if op == "**":
             return f"_pow({lc}, {rc})", "real", None
         self.err(f"Unsupported operator {op}", n.line)
@@ -441,35 +640,104 @@ class Compiler:
             self.err(f"'{c.text}' is a function block/program: call it as a statement and read its outputs "
                      f"(e.g. inst(IN := x); y := inst.Q;)", n.line, getattr(c, "col", 0), "C0040")
             return "0", "unk", None
-        m = re.fullmatch(r"([A-Z0-9]+?)_TO_([A-Z0-9]+)", name) or re.fullmatch(r"()TO_([A-Z0-9]+)", name)
+        long = name.replace("DATE_AND_TIME", "DT").replace("TIME_OF_DAY", "TOD")
+        m = re.fullmatch(r"([A-Z]+)(_BCD)?_TO_(BCD_)?([A-Z]+)", long)
+        if m and (m[2] or m[3]) and {m[1], m[4]} <= set(PRIM_INT) | {"BCD"}:         # WORD_BCD_TO_UINT, UINT_TO_BCD_WORD
+            return self.bcd_call(n, m[1], m[4], to=bool(m[3]))
+        m = re.fullmatch(r"([A-Z0-9]+)_TRUNC_([A-Z0-9]+)", long)
+        if m and m[1] in ("REAL", "LREAL") and m[2] in PRIM_INT and len(n.args) == 1:
+            c, k, ty = self.expr(n.args[0][1])
+            self.check_assign(("prim", "LREAL"), k, ty, n.line)
+            return f"_cv_{m[2]}(_bf_TRUNC({c}))", "int", ("prim", m[2])
+        m = re.fullmatch(r"([A-Z0-9]+?)_TO_([A-Z0-9]+)", long) or re.fullmatch(r"()TO_([A-Z0-9]+)", long)
         if m and m.group(2) in PRIM_ALL and (m.group(1) == "" or m.group(1) in PRIM_ALL):
             return self.conv_call(n, m.group(1) or None, m.group(2))
+        m = re.fullmatch(r"(ADD|SUB|MUL|DIV)_(?:TIME|(?:TOD|DT|DATE)_(?:TIME|TOD|DT|DATE))", long)
+        if m:
+            return self.builtin_call(n, m[1])
         if name in BUILTINS:
             return self.builtin_call(n, name)
         self.err(f"Unknown function '{c.text}'", n.line, getattr(c, "col", 0), "C0018")
         return "0", "unk", None
 
-    def builtin_call(self, n, name):
-        args = []
-        for (an, e, out) in n.args:
+    def in_order(self, n, name):
+        """The inputs of a built-in function in the order of their position, also if they are given by name."""
+        params = PARAMETERS[name]
+        fixed = [p for p in params if not p.endswith("...")]
+        many = next((re.match(r"([A-Z]+)(\d)", p) for p in params if p.endswith("...")), None)
+        found = {}
+        for i, (an, e, out) in enumerate(n.args):
             if out:
-                self.err("'=>' can't be used with built-in functions", n.line)
-            args.append(self.expr(e))
-        code = f"_bf_{name}({', '.join(a[0] for a in args)})"
+                self.err(f"'{name}' has no output for '=>'", n.line, code="C0032")
+                return None
+            if an is None:
+                at = i
+            elif an in fixed:
+                at = fixed.index(an)
+            elif many and (m := re.fullmatch(many[1] + r"(\d+)", an)) and int(m[1]) >= int(many[2]):
+                at = len(fixed) + int(m[1]) - int(many[2])
+            else:
+                self.err(f"'{name}' has no input '{an}' (it has {', '.join(params)})", n.line, code="C0032")
+                return None
+            if at in found:
+                self.err(f"'{name}' gets the same input twice", n.line, code="C0032")
+            found[at] = e
+        least = len(fixed) + (0 if not many else 1 if fixed else 2)
+        if len(found) < least or not many and len(found) > least or sorted(found) != list(range(len(found))):
+            wants = f"{least}{' or more' if many else ''} input{'s' if least != 1 else ''}" if params else "no inputs"
+            self.err(f"'{name}' needs {wants}{': ' if params else ''}{', '.join(params)}", n.line, code="C0032")
+            return None
+        return [found[i] for i in sorted(found)]
+
+    def builtin_call(self, n, name):
+        nodes = self.in_order(n, name)
+        if nodes is None:
+            return "0", "unk", None
+        args = [self.expr(e) for e in nodes]
         rule = BUILTINS[name]
-        kinds = [a[1] for a in args]
+        if rule == "operator":
+            op, total = OPERATORS[name], args[0]
+            if op not in (">", ">=", "=", "<=", "<", "<>"):
+                for a in args[1:]:
+                    total = self.operate(op, total, a, n)
+                return total
+            for a, b in zip(args, args[1:]):                       # GT(a, b, c) is a > b AND b > c
+                total = self.operate(op, a, b, n)
+            py = {"=": "==", "<>": "!="}.get(op, op)
+            return (total if len(args) == 2 else (f"({f' {py} '.join(a[0] for a in args)})", "bool", ("prim", "BOOL")))
+        code = [a[0] for a in args]
+        kinds, types = [a[1] for a in args], [bare(a[2]) for a in args]
+        if name in ("SHL", "SHR", "ROL", "ROR"):
+            mask = mask_of(types[0])
+            if kinds[0] not in ("int", "unk") or kinds[1] not in ("int", "unk"):
+                self.err(f"'{name}' needs a bit value and an integer", n.line, code="C0032")
+            if mask is None and name in ("ROL", "ROR"):
+                self.err(f"'{name}' needs a value of type BYTE, WORD, DWORD or LWORD, for example WORD#16#00FF", n.line, code="C0032")
+            code += [str(mask)] if mask is not None else []
+        code = f"_bf_{name}({', '.join(code)})"
         if rule == "promote1":
-            kinds = kinds[1:]
+            kinds, types = kinds[1:], types[1:]
         if rule == "real":
             return code, "real", None
-        if rule in ("int", "str", "time"):
+        if rule in ("int", "str", "time", "dt"):
             return code, rule, None
-        k = "real" if "real" in kinds else "time" if "time" in kinds else \
-            "str" if "str" in kinds else "bool" if kinds and all(x == "bool" for x in kinds) else \
-            "int" if kinds and all(x == "int" for x in kinds) else "unk"
+        k = "real" if "real" in kinds else kinds[0] if len(set(kinds)) == 1 else "time" if "time" in kinds else \
+            "str" if "str" in kinds else "unk"
+        same = types[0] if all(t == types[0] for t in types) else None
+        if k in ("int", "real") and same is None:
+            for i, t in enumerate(types):
+                same = wider(same, t) if i else t
         if rule == "same" and args:
-            k = kinds[0]
-        return code, k, None
+            k, same = kinds[0], types[0]
+        return code, k, same
+
+    def bcd_call(self, n, src, tgt, to):
+        if len(n.args) != 1:
+            self.err("Conversion function expects exactly one argument", n.line)
+            return "0", "unk", None
+        c, k, ty = self.expr(n.args[0][1])
+        self.check_assign(("prim", "DINT"), k, ty, n.line)
+        return f"_cv_{tgt}({'_to_bcd' if to else '_from_bcd'}({c}))", "int", ("prim", tgt)
 
     def conv_call(self, n, src, tgt):
         if len(n.args) != 1:
@@ -477,38 +745,72 @@ class Compiler:
             return "0", "unk", ("prim", tgt)
         c, k, ty = self.expr(n.args[0][1])
         if src is None:
-            src = {"time": "TIME", "bool": "BOOL", "real": "REAL", "str": "STRING"}.get(k, "DINT")
+            src = {"time": "TIME", "bool": "BOOL", "real": "REAL", "str": "STRING",
+                   "date": "DATE", "tod": "TOD", "dt": "DT"}.get(k, "DINT")
             if ty and ty[0] == "prim":
                 src = ty[1]
         t = ("prim", tgt)
         return f"_conv({src!r}, {tgt!r}, {c})", tkind(t), t
 
     def user_func_call(self, n, f, callee=None):
-        pos = [p for p in f["params"]]
+        pos, back = f["params"], f["back"]
         args_pos, kws, i = [], [], 0
+        before, writes, given = [], [], set()
         for (an, e, out) in n.args:
             if out:
-                self.err("'=>' output binding is not supported for functions and methods", n.line)
+                o = next((q for q in f["outs"] if q.name == an), None)
+                if o is None:
+                    self.err(f"'{an}' is not an output of '{f['text']}'", n.line, code="C0040")
+                    continue
+                pre, _, _, tty, write = self.place(e, f"{o.text} =>")
+                self.check_assign(tty, tkind(o.type), o.type, n.line)
+                before += pre
+                writes.append(lambda t, o=o, tty=tty, write=write: write(self.coerce_back(f"{t}[{back.index(o) + 1}]", o.type, tty)))
                 continue
-            c, k, ty = self.expr(e)
             if an is None:
                 if i >= len(pos):
                     self.err(f"Too many arguments for function '{f['text']}' (expects {len(pos)})", n.line, code="C0032")
                     continue
-                args_pos.append(self.argument(pos[i].type, c, k, ty, n.line)); i += 1
+                p = pos[i]; i += 1
             else:
                 p = next((q for q in pos if q.name == an), None)
                 if p is None:
                     self.err(f"Function '{f['text']}' has no parameter '{an}'", n.line, code="C0032")
                     continue
-                kws.append(f"{p.py}={self.argument(p.type, c, k, ty, n.line)}")
+            given.add(p.name)
+            if p.kind == "inout":
+                pre, c, k, ty, write = self.place(e, p.text)
+                before += pre
+                if p in back:
+                    writes.append(lambda t, p=p, ty=ty, write=write: write(self.coerce_back(f"{t}[{back.index(p) + 1}]", p.type, ty)))
+            else:
+                c, k, ty = self.expr(e)
+            c = self.argument(p.type, c, k, ty, n.line)
+            if an is None:
+                args_pos.append(c)
+            else:
+                kws.append(f"{p.py}={c}")
+        for p in pos:
+            if p.kind == "inout" and p.name not in given:
+                self.err(f"'{f['text']}' needs {p.text} := in every call", n.line, code="C0040")
         rt = f["ret"]
-        return f"{callee or 'f_' + f['name']}({', '.join(args_pos + kws)})", tkind(rt), rt
+        code = f"{callee or 'f_' + f['name']}({', '.join(args_pos + kws)})"
+        if back:
+            t = self.temp()
+            steps = before + [f"{t} := {code}"] + [w(t) for w in writes] + [f"{t}[0]"]
+            code = f"({', '.join(steps)})[-1]"
+        elif before:
+            code = f"({', '.join(before + [code])})[-1]"
+        return code, tkind(rt), rt
+
+    def coerce_back(self, code, ty, target):
+        """Value of an output or VAR_IN_OUT of a call -> code to store it in a variable of type target"""
+        return code if target is None or target[0] not in SMALL else self.coerce(code, tkind(ty), target)
 
     def argument(self, tty, code, k, ety, line):
         if tty[0] == "itf":
             return self.to_interface(tty, code, k, ety, line)
-        if tty[0] == "fb" and ety != tty and k != "unk":
+        if tty[0] == "fb" and ety != tty and k != "unk" and ety is not None:
             self.err(f"Expected a variable of type {tty[1]}, not {tdisp(ety, k)}", line, code="C0032")
         self.check_assign(tty, k, ety, line)
         return code
@@ -539,6 +841,9 @@ class Compiler:
             self.err("Cannot assign to a function block instance", s.line, code="C0032")
         ec, ek, ety = self.expr(s.expr)
         self.check_assign(tty, ek, ety, s.line)
+        if tty is not None and tty[0] in ("array", "struct"):
+            self.emit(f"{tc}.assign({ec})")
+            return
         self.emit(f"{tc} = {self.coerce(ec, ek, tty)}")
 
     def s_if(self, s):
@@ -553,7 +858,7 @@ class Compiler:
 
     def s_case(self, s):
         ec, ek, ety = self.expr(s.expr)
-        if ek in ("real", "str", "bool", "time"):
+        if ek not in ("int", "unk"):
             self.err(f"CASE selector must be an integer or enumeration, not {tdisp(ety, ek)}", s.line)
         tv = f"_c{self.tmp}"; self.tmp += 1
         self.emit(f"{tv} = {ec}")
@@ -587,14 +892,18 @@ class Compiler:
         b, bk, _ = self.expr(s.end)
         st = self.expr(s.step)[0] if s.step is not None else "1"
         for kk in (ak, bk):
-            if kk in ("real", "str", "bool"):
+            if kk not in ("int", "unk"):
                 self.err("FOR loop bounds must be integers", s.line)
         n = self.tmp; self.tmp += 1
-        self.emit(f"for _i{n} in _range({a}, {b}, {st}):")
+        self.emit(f"_q{n} = _range({a}, {b}, {st})")
+        self.emit(f"for _i{n} in _q{n}:")
         with self.indent():
             self.emit("_wd()")
             self.emit(f"{vc} = _i{n}")
         self.block_nopass(s.body)
+        self.emit("else:")                       # as in CODESYS, the variable is one step behind the end now
+        with self.indent():
+            self.emit(f"{vc} = {self.coerce(f'(_q{n}[-1] + _q{n}.step if _q{n} else _q{n}.start)', 'unk', vty)}")
 
     def block_nopass(self, body):
         with self.indent():
@@ -627,11 +936,7 @@ class Compiler:
         self.emit("continue")
 
     def s_return(self, s):
-        if self.scope.kind == "func" and self.scope.name:
-            ret = self.scope.syms[self.scope.name]
-            self.emit(f"return {self.coerce(ret.py, tkind(ret.type), ret.type)}")
-        else:
-            self.emit("return")
+        self.emit(f"return {self.scope.result}".rstrip())
 
     def s_callstmt(self, s):
         c = s.callee
@@ -671,6 +976,8 @@ class Compiler:
         inputs = [n for n, _ in sig["inputs"]]
         outs = [n for n, _ in sig["outputs"]]
         kws, post, pi = [], [], 0
+        pins = sig.get("alias", {})
+        s.args = [(pins.get(an, an), e, is_out) for an, e, is_out in s.args]
         given = {an for an, _, is_out in s.args if an and not is_out}
         given |= set(inputs[:sum(1 for an, _, is_out in s.args if an is None and not is_out)])
         for missing in sorted(sig.get("required", set()) - given):
@@ -685,6 +992,9 @@ class Compiler:
                     self.err(f"'{base.text}' cannot receive an output with '=>'", s.line, code="C0032")
                 mty = sig["members"][an]
                 self.check_assign(tty, tkind(mty), mty, s.line)
+                if tty is not None and tty[0] in ("array", "struct"):
+                    post.append(f"{tc}.assign({code}.{pyname(an)})")
+                    continue
                 post.append(f"{tc} = {self.coerce(f'{code}.{pyname(an)}', tkind(mty), tty)}")
                 continue
             if an is None:
@@ -695,9 +1005,23 @@ class Compiler:
             elif an not in inputs:
                 self.err(f"'{an}' is not an input of '{fbname}'", s.line, code="C0040")
                 continue
-            ec, ek, ety = self.expr(e)
             mty = sig["members"][an]
+            if an in sig.get("inouts", ()):
+                pre, ec, ek, ety, write = self.place(e, an)
+                ec = self.argument(mty, ec, ek, ety, s.line)
+                for p in pre:
+                    self.emit(p)
+                if mty[0] in SMALL:
+                    kws.append(f"{pyname(an)}={self.coerce(ec, ek, mty)}")
+                    post.append(write(self.coerce_back(f"{code}.{pyname(an)}", mty, ety)))
+                else:
+                    kws.append(f"{pyname(an)}={ec}")
+                continue
+            ec, ek, ety = self.expr(e)
             ec = self.argument(mty, ec, ek, ety, s.line)
+            if mty[0] in ("array", "struct") and sig["kind"] != "STD":
+                self.emit(f"{code}.{pyname(an)}.assign({ec})")
+                continue
             kws.append(f"{pyname(an)}={self.coerce(ec, ek, mty)}")
         self.emit(f"{code}.call({', '.join(kws)})")
         for p in post:
@@ -709,17 +1033,16 @@ class Compiler:
         outs = [(s.name, s.type) for s in syms.values() if s.kind in ("output", "inout")]
         members = {s.name: s.type for s in syms.values()}
         public = {s.name for s in syms.values() if s.kind in ("input", "output", "inout")}
-        required = {s.name for s in syms.values() if s.kind == "inout" and s.type[0] == "fb"
-                    and s.type[1] in motion.TYPES}
+        required = {s.name for s in syms.values() if s.kind == "inout"}
         return dict(kind=pou.kind, text=pou.text, inputs=ins, outputs=outs, members=members, public=public,
-                    required=required)
+                    required=required, inouts=required)
 
     @staticmethod
     def std_type(t):
         if t in PRIM_ALL:
             return ("prim", t)
         if t == "LREALS":
-            return ("array", 1, 2, ("prim", "LREAL"))
+            return ("array", None, None, ("prim", "LREAL"))      # any length
         return ("fb", t) if t in STD_FBS else ("enum", t)
 
     def add_members(self, sig, members, taken=()):
@@ -739,8 +1062,14 @@ class Compiler:
             else:
                 rt = self.resolve_type(m.ret, m.line) if m.ret else None
                 m.syms = self.member_syms(m.decls, m, rt)
-                params = [s for s in m.syms.values() if s.kind in ("input", "inout")]
-                sig["methods"][m.name] = dict(name=m.name, text=m.text, access=m.access, params=params, ret=rt)
+                sig["methods"][m.name] = dict(name=m.name, text=m.text, access=m.access, ret=rt, **self.pins(m.syms))
+
+    @staticmethod
+    def pins(syms):
+        """Parameters and outputs of a function or method; back: what a call returns behind the result."""
+        params = [s for s in syms.values() if s.kind in ("input", "inout")]
+        outs = [s for s in syms.values() if s.kind == "output"]
+        return dict(params=params, outs=outs, back=outs + [s for s in params if s.kind == "inout" and s.type[0] in SMALL])
 
     def member_syms(self, decls, m, value_type):
         syms = self.make_syms(decls, "pou")
@@ -762,7 +1091,7 @@ class Compiler:
             sig["implements"].append(ref.u)
             for m in itf["methods"].values():
                 own = sig["methods"].get(m["name"])
-                shape = lambda x: (x["ret"], [(a.name, a.type, a.kind) for a in x["params"]])
+                shape = lambda x: (bare(x["ret"]), [(a.name, bare(a.type), a.kind) for a in x["params"] + x["outs"]])
                 if own is None:
                     self.err(f"'{p.text}' must implement method '{m['text']}' of '{itf['text']}'", p.line, code="C0040")
                 elif shape(own) != shape(m) or own["access"] != "PUBLIC":
@@ -772,7 +1101,7 @@ class Compiler:
                 own = sig["props"].get(m["name"])
                 if own is None:
                     self.err(f"'{p.text}' must implement property '{m['text']}' of '{itf['text']}'", p.line, code="C0040")
-                elif own["type"] != m["type"] or own["access"] != "PUBLIC":
+                elif bare(own["type"]) != bare(m["type"]) or own["access"] != "PUBLIC":
                     self.err(f"Property '{m['text']}' needs type {tdisp(m['type'], '')} and PUBLIC access, as in "
                              f"interface '{itf['text']}'", p.line, code="C0040")
                 else:
@@ -794,18 +1123,28 @@ class Compiler:
                 continue
             vals = {}
             for (m, v, ln) in e.members:
-                if m in vals or (not e.qualified and m in self.enum_consts and
-                                 self.enum_consts[m][0] not in motion.ENUMS):
+                if m in vals:
                     self.err(f"Duplicate enumerator '{m}'", ln, code="C0021")
                 vals[m] = v
                 if not e.qualified:              # {attribute 'qualified_only'}: only Type.Member is visible
-                    self.enum_consts[m] = (e.name, v)
-            vals["__first__"] = e.members[0][1]
+                    # The same name in two enumerations is fine, but then it needs the type: Color#Red
+                    other = self.enum_consts.get(m)
+                    self.enum_consts[m] = (e.name, v) if other is None or other[0] in motion.ENUMS else (f"{other[0]}#{m} or {e.name}", None)
+            vals["__first__"] = e.first
             self.enums[e.name] = vals
+        for t in u["types"]:
+            if t.name in self.types or t.name in PRIM_ALL or t.name in STD_FBS or \
+                    t.name in self.enums and t.name not in motion.ENUMS:
+                self.err(f"Duplicate type name '{t.text}'", t.line, code="C0021")
+                continue
+            self.enums.pop(t.name, None)
+            self.types[t.name] = t
+            if t.k == "struct":
+                self.structs[t.name] = dict(text=t.text, fields={})
         # POU names
         seen = set(STD_FBS)
         for p in u["pous"]:
-            if p.name in seen:
+            if p.name in seen or p.name in self.types:
                 self.err(f"Duplicate or reserved POU name '{p.text}'", p.line, code="C0021")
             seen.add(p.name)
             if p.kind == "FUNCTION_BLOCK":
@@ -813,19 +1152,21 @@ class Compiler:
             elif p.kind == "PROGRAM":
                 self.prog_names.append(p.name)
         for i in u["interfaces"]:
-            if i.name in seen or i.name in self.enums or i.name in PRIM_ALL or i.name in self.itfs:
+            if i.name in seen or i.name in self.enums or i.name in PRIM_ALL or i.name in self.itfs or \
+                    i.name in self.types:
                 self.err(f"Duplicate type name '{i.text}'", i.line, code="C0021")
             self.itfs[i.name] = dict(text=i.text)
         # std FB signatures
         for n, sg in STD_FBS.items():
             ins = [(a.upper(), self.std_type(t)) for a, t in sg["inputs"]]
             outs = [(a.upper(), self.std_type(t)) for a, t in sg["outputs"]]
-            self.fb_sigs[n] = dict(kind="STD", text=sg["text"], inputs=ins, outputs=outs,
+            self.fb_sigs[n] = dict(kind="STD", alias=PIN_ALIASES.get(n, {}), text=sg["text"], inputs=ins, outputs=outs,
                                    required={a.upper() for a, t in sg["inputs"] if t in motion.TYPES},
                                    members={a: t for a, t in ins + outs},
                                    public={a for a, _ in ins + outs})
         # symbol tables
         self.scope = Scope("global", "")
+        self.resolve_structs()
         self.global_syms = self.make_syms(u["globals"], "global")
         for i in u["interfaces"]:
             self.add_members(self.itfs[i.name], i.members)
@@ -834,8 +1175,7 @@ class Compiler:
             if p.kind == "FUNCTION":
                 rt = self.resolve_type(p.ret, p.line)
                 syms[p.name] = Sym(p.name, rt, "ret", line=p.line, text=p.text)
-                params = [s for s in syms.values() if s.kind in ("input", "inout")]
-                self.funcs[p.name] = dict(name=p.name, text=p.text, params=params, ret=rt)
+                self.funcs[p.name] = dict(name=p.name, text=p.text, ret=rt, **self.pins(syms))
             else:
                 sig = self.fb_sigs[p.name] = self.build_sig(p, syms)
                 sig["implements"] = []
@@ -848,6 +1188,7 @@ class Compiler:
         self.main = next((p.name for p in mains if p.name == "PLC_PRG"), mains[0].name if mains else None)
 
         # code generation
+        self.gen_structs()
         self.gen_globals()
         for p in u["pous"]:
             self.cur = p.line
@@ -870,6 +1211,45 @@ class Compiler:
         line_map = {n + 1: ln for n, (_, _, ln) in enumerate(self.lines)}
         return dict(code=code, line_map=line_map, main=self.main, programs=self.prog_names,
                     pous=u["pous"], globals=self.global_syms)
+
+    def resolve_structs(self):
+        for name, st in self.structs.items():
+            st["fields"].update(self.make_syms(self.types[name].fields, "pou"))
+            for f in st["fields"].values():
+                inner = f.type
+                while inner[0] == "array":
+                    inner = inner[3]
+                if f.addr or inner[0] in ("fb", "itf"):
+                    self.err(f"'{f.text}': a STRUCT holds values, no function blocks, interfaces or addresses", f.line, code="C0045")
+
+        def inside(name, path):
+            for f in self.structs[name]["fields"].values():
+                t = f.type
+                while t[0] == "array":
+                    t = t[3]
+                if t[0] == "struct" and t[1] in path:
+                    self.err(f"STRUCT '{self.structs[name]['text']}' contains itself", f.line, code="C0045")
+                    f.type = ("prim", "INT")
+                elif t[0] == "struct":
+                    inside(t[1], path + [t[1]])
+        for name in self.structs:
+            inside(name, [name])
+
+    def gen_structs(self):
+        self.scope = Scope("global", "")
+        for name, st in self.structs.items():
+            fields = st["fields"].values()
+            self.emit(f"class ST_{name}(_Struct):")
+            with self.indent():
+                self.emit(f"_fields = {tuple(f.py for f in fields)!r}")
+                self.emit(f"_types = {({f.py: tstr(f.type) for f in fields})!r}")
+                self.emit(f"_names = {({f.py: f.text for f in fields})!r}")
+                self.emit("def __init__(self, _rt):")
+                with self.indent():
+                    self.emit("pass")
+                    for f in fields:
+                        self.cur = f.line
+                        self.emit(f"self.{f.py} = {self.init_code(f)}")
 
     def gen_globals(self):
         self.scope = Scope("global", "")
@@ -920,9 +1300,9 @@ class Compiler:
                     self.emit(f"self.{s.py} = {self.init_code(s)}")
                     if s.addr and p.kind == "PROGRAM":
                         self.io.append((s.addr, p.name, s.py, tstr(s.type)))
-            self.cur = p.line
-            self.emit("def _body(self):")
-            self.block(p.body)
+                    if s.edge:
+                        self.emit(f"self._last_{s.py} = False")
+            self.gen_body(p, syms)
             for m in p.members:
                 if m.k == "method":
                     self.gen_callable(m, f"m_{m.name.lower()}", m.name if m.ret else None, p)
@@ -934,6 +1314,40 @@ class Compiler:
                     m.set.syms[m.name].kind = "input"
                     self.gen_callable(m.set, f"set_{m.name.lower()}", None, p)
 
+    @staticmethod
+    def enable(syms):
+        """The pins EN and ENO, if the block was declared with both of them."""
+        en, eno = syms.get("EN"), syms.get("ENO")
+        if en and eno and en.kind == "input" and eno.kind == "output" and tkind(en.type) == tkind(eno.type) == "bool":
+            return en, eno
+        return None
+
+    def gen_body(self, p, syms):
+        """_body runs in every call. What belongs to the declaration comes first, then the code of the user."""
+        en, edges = self.enable(syms), [s for s in syms.values() if s.edge]
+        temps = [s for s in syms.values() if s.temp]
+        self.cur = p.line
+        self.emit("def _body(self):")
+        with self.indent():
+            for s in temps:
+                self.cur = s.line
+                self.emit(f"self.{s.py} = {self.init_code(s)}")
+            self.cur = p.line
+            if en:
+                self.emit(f"self.{en[1].py} = self.{en[0].py}")
+                self.emit(f"if not self.{en[0].py}: return")
+            for i, s in enumerate(edges):
+                level = f"_e{i}" if s.edge == "R_EDGE" else f"(not _e{i})"
+                self.emit(f"_e{i} = self.{s.py}")
+                self.emit(f"self.{s.py}, self._last_{s.py} = {level} and not self._last_{s.py}, {level}")
+            if edges:
+                self.emit("self._code()")
+                for i, s in enumerate(edges):
+                    self.emit(f"self.{s.py} = _e{i}")
+        if edges:
+            self.emit("def _code(self):")
+        self.block(p.body)
+
     def gen_function(self, p):
         self.gen_callable(p, f"f_{p.name}", p.name)
 
@@ -943,13 +1357,19 @@ class Compiler:
         self.cur = p.line
         self.scope = Scope("func", ret_name, syms, fb=fb.name if fb else None, outer=fb.syms if fb else None)
         ret = syms[ret_name] if ret_name else None
-        params = [s for s in syms.values() if s.kind in ("input", "inout")]
-        dflt = [f"{s.py}={self.init_code(s) if s.type[0] in ('prim', 'enum') else 'None'}" for s in params]
+        pins = self.pins(syms)
+        result = self.coerce(ret.py, tkind(ret.type), ret.type) if ret else ""
+        if pins["back"]:
+            result = f"({', '.join([result or 'None'] + [self.coerce(s.py, tkind(s.type), s.type) for s in pins['back']])})"
+        self.scope.result = result
+        dflt = [f"{s.py}={self.init_code(s) if s.type[0] in SMALL else 'None'}" for s in pins["params"]]
         self.emit(f"def {pyname_}({', '.join((['self'] if fb else []) + dflt)}):")
         with self.indent():
-            for s in params:
+            for s in pins["params"]:
                 if s.type[0] in ("prim", "enum"):
                     self.emit(f"{s.py} = {self.coerce(s.py, 'unk', s.type)}")
+                elif s.type[0] in ("array", "struct") and s.kind == "input":       # the caller keeps its own values
+                    self.emit(f"{s.py} = {self.default_code(s.type)} if {s.py} is None else {s.py}.copy()")
             if ret:
                 self.emit(f"{ret.py} = {self.default_code(ret.type)}")
             for s in syms.values():
@@ -957,9 +1377,13 @@ class Compiler:
                     self.cur = s.line
                     self.emit(f"{s.py} = {self.init_code(s)}")
             self.cur = p.line
+            en = self.enable(syms)
+            if en:
+                self.emit(f"{en[1].py} = {en[0].py}")
+                self.emit(f"if not {en[0].py}: return {result}")
         self.block_nopass(p.body)
         with self.indent():
-            self.emit(f"return {self.coerce(ret.py, tkind(ret.type), ret.type)}" if ret else "return")
+            self.emit(f"return {result}".rstrip())
 
 
 def compile_st(src):

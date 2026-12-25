@@ -7,14 +7,27 @@ A **function block** is a part with a memory, such as a timer. You need three st
 
 ```st
 PROGRAM PLC_PRG
+VAR_INPUT
+    i_bStartBtn : BOOL;
+END_VAR
+VAR_OUTPUT
+    q_bMotor : BOOL;
+END_VAR
 VAR
-    StartBtn : BOOL;
-    Motor    : BOOL;
-    delay    : TON;                          // 1. declare it: this is one timer
+    s_fbDelay : TON;    // 1. declare it: this is one timer
+END_VAR
+VAR_TEMP
+    // Local copies of the inputs
+    t_bStartBtn : BOOL;
 END_VAR
 
-delay(IN := StartBtn, PT := T#3s);           // 2. call it in every cycle
-Motor := delay.Q;                            // 3. read its output
+// Read the inputs
+t_bStartBtn := i_bStartBtn;
+
+s_fbDelay(IN := t_bStartBtn, PT := T#3s);  // 2. call it in every cycle
+
+// Write the outputs
+q_bMotor := s_fbDelay.Q;                   // 3. read its output
 END_PROGRAM
 ```
 
@@ -47,37 +60,68 @@ If you need the same thing several times, write it once. This block switches a m
 ```st new
 FUNCTION_BLOCK FB_Motor
 VAR_INPUT
-    Start : BOOL;
-    Stop  : BOOL;
+    i_bStart : BOOL;
+    i_bStop  : BOOL;
 END_VAR
 VAR_OUTPUT
-    Run    : BOOL;
-    Starts : DINT;
+    q_bRun    : BOOL;
+    q_nStarts : DINT;
 END_VAR
 VAR
-    started : R_TRIG;
+    s_fbStarted : R_TRIG;
+
+    // Values of the outputs, kept until the next cycle
+    s_bRun      : BOOL;
+    s_nStarts   : DINT;
+END_VAR
+VAR_TEMP
+    // Local copies of the inputs
+    t_bStart : BOOL;
+    t_bStop  : BOOL;
 END_VAR
 
-Run := (Start OR Run) AND NOT Stop;
-started(CLK := Run);
-IF started.Q THEN
-    Starts := Starts + 1;
+// Read the inputs
+t_bStart := i_bStart;
+t_bStop := i_bStop;
+
+s_bRun := (t_bStart OR s_bRun) AND NOT t_bStop;
+s_fbStarted(CLK := s_bRun);
+IF s_fbStarted.Q THEN
+    s_nStarts := s_nStarts + 1;
 END_IF
+
+// Write the outputs
+q_bRun := s_bRun;
+q_nStarts := s_nStarts;
 END_FUNCTION_BLOCK
 
 PROGRAM PLC_PRG
+VAR_INPUT
+    i_bStart1, i_bStart2, i_bStopAll : BOOL;
+END_VAR
 VAR
-    Start1, Start2, StopAll : BOOL;
-    pump, fan : FB_Motor;                    // two motors, each with its own memory
+    s_fbPump, s_fbFan : FB_Motor;    // two motors, each with its own memory
+END_VAR
+VAR_TEMP
+    // Local copies of the inputs
+    t_bStart1  : BOOL;
+    t_bStart2  : BOOL;
+    t_bStopAll : BOOL;
 END_VAR
 
-pump(Start := Start1, Stop := StopAll);
-fan(Start := Start2, Stop := StopAll);
+// Read the inputs
+t_bStart1 := i_bStart1;
+t_bStart2 := i_bStart2;
+t_bStopAll := i_bStopAll;
+
+s_fbPump(i_bStart := t_bStart1, i_bStop := t_bStopAll);
+s_fbFan(i_bStart := t_bStart2, i_bStop := t_bStopAll);
 END_PROGRAM
 ```
 
-- `VAR_INPUT`: values that come in. `VAR_OUTPUT`: results. `VAR`: the memory inside.
-- `VAR_IN_OUT` hands over a variable that the block may change directly.
+- `VAR_INPUT` (`i_`): values that come in. `VAR_OUTPUT` (`q_`): results. `VAR` (`s_`): the memory inside. `VAR_TEMP` (`t_`): values that are needed only during this call.
+- The block reads its inputs first and writes each output once at the end. In between it works only with `s_` and `t_` variables. [Names, inputs and outputs](names-and-signals) tells you why.
+- `VAR_IN_OUT` (`iq_`) hands over a variable that the block may change directly.
 
 ## Write your own function
 
@@ -86,27 +130,42 @@ A **function** has no memory. It calculates one result from its inputs:
 ```st new
 FUNCTION F_Percent : REAL
 VAR_INPUT
-    Value, Low, High : REAL;
+    i_fValue, i_fLow, i_fHigh : REAL;
+END_VAR
+VAR
+    t_fResult : REAL;
 END_VAR
 
-IF High > Low THEN
-    F_Percent := LIMIT(0.0, (Value - Low) / (High - Low) * 100.0, 100.0);
+IF i_fHigh > i_fLow THEN
+    t_fResult := LIMIT(0.0, (i_fValue - i_fLow) / (i_fHigh - i_fLow) * 100.0, 100.0);
 ELSE
-    F_Percent := 0.0;
+    t_fResult := 0.0;
 END_IF
+
+F_Percent := t_fResult;
 END_FUNCTION
 
 PROGRAM PLC_PRG
-VAR
-    Pressure : REAL := 4.0;                  // bar
-    Percent  : REAL;
+VAR_INPUT
+    i_fPressure : REAL := 4.0;    // bar
+END_VAR
+VAR_OUTPUT
+    q_fPercent : REAL;
+END_VAR
+VAR_TEMP
+    // Local copies of the inputs
+    t_fPressure : REAL;
 END_VAR
 
-Percent := F_Percent(Value := Pressure, Low := 0.0, High := 10.0);
+// Read the inputs
+t_fPressure := i_fPressure;
+
+// Write the outputs
+q_fPercent := F_Percent(i_fValue := t_fPressure, i_fLow := 0.0, i_fHigh := 10.0);
 END_PROGRAM
 ```
 
-The result is the value that you give to the name of the function.
+The result is the value that you give to the name of the function. Because a function forgets everything, its own variables stand under `VAR` and still begin with `t_`.
 
 ## Interfaces, methods and properties
 
@@ -116,7 +175,7 @@ For larger programs. An **interface** says what a block must be able to do. The 
 INTERFACE I_Drive
     METHOD Start : BOOL
     END_METHOD
-    PROPERTY Speed : REAL
+    PROPERTY fSpeed : REAL
         GET
         END_GET
     END_PROPERTY
@@ -124,37 +183,54 @@ END_INTERFACE
 
 FUNCTION_BLOCK FB_Fan IMPLEMENTS I_Drive
 VAR
-    on : BOOL;
+    s_bOn : BOOL;
 END_VAR
 
 METHOD Start : BOOL
-    on := TRUE;
+    s_bOn := TRUE;
     Start := TRUE;
 END_METHOD
 
-PROPERTY Speed : REAL
+PROPERTY fSpeed : REAL
 GET
-    Speed := SEL(on, 0.0, 50.0);
+    fSpeed := SEL(s_bOn, 0.0, 50.0);
 END_GET
 END_PROPERTY
 END_FUNCTION_BLOCK
 
 PROGRAM PLC_PRG
+VAR_INPUT
+    i_bGo : BOOL;
+END_VAR
+VAR_OUTPUT
+    q_bOk    : BOOL;
+    q_fSpeed : REAL;
+END_VAR
 VAR
-    fan   : FB_Fan;
-    drive : I_Drive;
-    Go    : BOOL;
-    Ok    : BOOL;
-    Speed : REAL;
+    s_fbFan   : FB_Fan;
+    s_ipDrive : I_Drive;
+
+    // Values of the outputs, kept until the next cycle
+    s_bOk     : BOOL;
+END_VAR
+VAR_TEMP
+    // Local copies of the inputs
+    t_bGo : BOOL;
 END_VAR
 
-drive := fan;
-IF Go THEN
-    Ok := drive.Start();
+// Read the inputs
+t_bGo := i_bGo;
+
+s_ipDrive := s_fbFan;
+IF t_bGo THEN
+    s_bOk := s_ipDrive.Start();
 END_IF
-Speed := drive.Speed;
+
+// Write the outputs
+q_bOk := s_bOk;
+q_fSpeed := s_ipDrive.fSpeed;
 END_PROGRAM
 ```
 
 - A **method** is an action of a block, a **property** is a value that can be read or written.
-- A variable of the type of an interface must refer to a block before you use it. Test with `drive <> 0`.
+- A variable of the type of an interface must refer to a block before you use it. Test with `s_ipDrive <> 0`.

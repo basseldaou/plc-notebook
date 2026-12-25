@@ -7,22 +7,38 @@ An **axis** is a drive that moves something to exact positions: a slide, a gripp
 
 ```st
 PROGRAM PLC_PRG
+VAR_INPUT
+    i_bPowerOn, i_bHomeBtn, i_bMoveBtn, i_bHaltBtn : BOOL;
+    i_fTarget : LREAL := 300.0;    // mm
+END_VAR
 VAR
-    X       : AXIS_REF;             // the axis
-    power   : MC_Power;
-    home    : MC_Home;
-    move    : MC_MoveAbsolute;
-    stopIt  : MC_Halt;
-
-    PowerOn, HomeBtn, MoveBtn, HaltBtn : BOOL;
-    Target  : LREAL := 300.0;       // mm
+    s_fbAxisX  : AXIS_REF;    // the axis
+    s_fbPower  : MC_Power;
+    s_fbHome   : MC_Home;
+    s_fbMove   : MC_MoveAbsolute;
+    s_fbStopIt : MC_Halt;
+END_VAR
+VAR_TEMP
+    // Local copies of the inputs
+    t_bPowerOn : BOOL;
+    t_bHomeBtn : BOOL;
+    t_bMoveBtn : BOOL;
+    t_bHaltBtn : BOOL;
+    t_fTarget  : LREAL;
 END_VAR
 
-power(Axis := X, Enable := PowerOn);
-home(Axis := X, Execute := HomeBtn, Position := 0.0);
-move(Axis := X, Execute := MoveBtn, Position := Target,
-     Velocity := 150.0, Acceleration := 500.0, Deceleration := 500.0);
-stopIt(Axis := X, Execute := HaltBtn, Deceleration := 500.0);
+// Read the inputs
+t_bPowerOn := i_bPowerOn;
+t_bHomeBtn := i_bHomeBtn;
+t_bMoveBtn := i_bMoveBtn;
+t_bHaltBtn := i_bHaltBtn;
+t_fTarget := i_fTarget;
+
+s_fbPower(Axis := s_fbAxisX, Enable := t_bPowerOn);
+s_fbHome(Axis := s_fbAxisX, Execute := t_bHomeBtn, Position := 0.0);
+s_fbMove(Axis := s_fbAxisX, Execute := t_bMoveBtn, Position := t_fTarget,
+         Velocity := 150.0, Acceleration := 500.0, Deceleration := 500.0);
+s_fbStopIt(Axis := s_fbAxisX, Execute := t_bHaltBtn, Deceleration := 500.0);
 END_PROGRAM
 ```
 
@@ -31,17 +47,17 @@ RUN;
 
 DASHBOARD 'My axis'
   GROUP 'Machine'
-    AXES : X (MIN := 0, MAX := 500, UNIT := 'mm', TARGET := Target);
+    AXES : s_fbAxisX (MIN := 0, MAX := 500, UNIT := 'mm', TARGET := i_fTarget);
   END_GROUP
   GROUP 'Operation'
-    SWITCH 'Power'     : PowerOn;
-    BUTTON 'Reference' : HomeBtn (COLOR := BLUE, ENABLE := power.Status);
-    INPUT  'Target'    : Target (MIN := 0, MAX := 500, UNIT := 'mm');
-    BUTTON 'Move'      : MoveBtn (COLOR := GREEN, ENABLE := power.Status);
-    BUTTON 'Halt'      : HaltBtn (COLOR := RED);
+    SWITCH 'Power'     : i_bPowerOn;
+    BUTTON 'Reference' : i_bHomeBtn (COLOR := BLUE, ENABLE := s_fbPower.Status);
+    INPUT  'Target'    : i_fTarget (MIN := 0, MAX := 500, UNIT := 'mm');
+    BUTTON 'Move'      : i_bMoveBtn (COLOR := GREEN, ENABLE := s_fbPower.Status);
+    BUTTON 'Halt'      : i_bHaltBtn (COLOR := RED);
   END_GROUP
   GROUP 'State'
-    STATES 'Axis X' : X;
+    STATES 'Axis X' : s_fbAxisX;
   END_GROUP
 END_DASHBOARD
 ```
@@ -57,7 +73,7 @@ The example [One axis](start:one-axis) also shows jogging, saved positions, limi
 
 ## How the blocks work
 
-- Call every block in every cycle. `Axis := X` says which axis is meant.
+- Call every block in every cycle. `Axis := s_fbAxisX` says which axis is meant.
 - A **rising edge** of `Execute` starts a command. Holding it does nothing more.
 - The outputs tell you what happens:
 
@@ -106,7 +122,7 @@ Both are in the example [Gear and cam](start:gear-and-cam). [Two axes in sync](s
 
 ## The axis itself
 
-Set up an axis with a call: `X(SoftLimitEnable := TRUE, SoftLimitNegative := 0.0, SoftLimitPositive := 500.0);`
+Set up an axis with a call: `s_fbAxisX(SoftLimitEnable := TRUE, SoftLimitNegative := 0.0, SoftLimitPositive := 500.0);`
 
 | Member | Meaning |
 |---|---|
@@ -138,7 +154,7 @@ Set up an axis with a call: `X(SoftLimitEnable := TRUE, SoftLimitNegative := 0.0
 
 ## Error numbers
 
-`X.ErrorText` tells you the reason in words. The numbers:
+`s_fbAxisX.ErrorText` tells you the reason in words. The numbers:
 
 | ErrorID | Meaning | What to do |
 |---|---|---|

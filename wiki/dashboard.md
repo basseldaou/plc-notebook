@@ -9,24 +9,47 @@ A dashboard shows and changes the variables of a program. So the program comes f
 
 ```st
 PROGRAM PLC_PRG
+VAR_INPUT
+    i_bStartBtn : BOOL;    // written by the dashboard
+    i_bStopBtn  : BOOL;
+    i_fSetSpeed : LREAL := 50.0;
+END_VAR
+VAR_OUTPUT
+    q_bMotor    : BOOL;    // shown on the dashboard
+    q_bCanStart : BOOL;
+    q_fSpeed    : LREAL;
+END_VAR
 VAR
-    StartBtn : BOOL;                // written by the dashboard
-    StopBtn  : BOOL;
-    SetSpeed : LREAL := 50.0;
-
-    Motor    : BOOL;                // shown on the dashboard
-    CanStart : BOOL;
-    Speed    : LREAL;
+    // Values of the outputs, kept until the next cycle
+    s_bMotor : BOOL;
+    s_fSpeed : LREAL;
+END_VAR
+VAR_TEMP
+    // Local copies of the inputs and outputs
+    t_bStartBtn : BOOL;
+    t_bStopBtn  : BOOL;
+    t_fSetSpeed : LREAL;
+    t_bCanStart : BOOL;
 END_VAR
 
-Motor := (StartBtn OR Motor) AND NOT StopBtn;
-CanStart := NOT Motor;
+// Read the inputs
+t_bStartBtn := i_bStartBtn;
+t_bStopBtn := i_bStopBtn;
+t_fSetSpeed := i_fSetSpeed;
 
-IF Motor THEN
-    Speed := Speed + (SetSpeed - Speed) * 0.02;     // the motor speeds up slowly
+s_bMotor := (t_bStartBtn OR s_bMotor) AND NOT t_bStopBtn;
+t_bCanStart := NOT s_bMotor;
+
+IF s_bMotor THEN
+    s_fSpeed := s_fSpeed + (t_fSetSpeed - s_fSpeed) * 0.02;  // the motor speeds up slowly
 ELSE
-    Speed := Speed - Speed * 0.02;
+    s_fSpeed := s_fSpeed - s_fSpeed * 0.02;
 END_IF
+
+// Write the outputs
+q_bMotor := s_bMotor;
+q_bCanStart := t_bCanStart;
+q_fSpeed := s_fSpeed;
 END_PROGRAM
 ```
 
@@ -36,9 +59,9 @@ END_PROGRAM
 RUN;
 
 DASHBOARD 'My motor'
-  BUTTON 'Start'   : StartBtn;
-  BUTTON 'Stop'    : StopBtn;
-  LAMP   'Running' : Motor;
+  BUTTON 'Start'   : i_bStartBtn;
+  BUTTON 'Stop'    : i_bStopBtn;
+  LAMP   'Running' : q_bMotor;
 END_DASHBOARD
 ```
 
@@ -51,21 +74,21 @@ RUN;
 
 DASHBOARD 'My motor'
   GROUP 'Operation'
-    BUTTON 'Start'   : StartBtn (COLOR := GREEN, ENABLE := CanStart);
-    BUTTON 'Stop'    : StopBtn  (COLOR := RED);
-    LAMP   'Running' : Motor;
+    BUTTON 'Start'   : i_bStartBtn (COLOR := GREEN, ENABLE := q_bCanStart);
+    BUTTON 'Stop'    : i_bStopBtn  (COLOR := RED);
+    LAMP   'Running' : q_bMotor;
   END_GROUP
 
   GROUP 'Speed'
-    SLIDER 'Set speed'    : SetSpeed (MIN := 0, MAX := 100, UNIT := '%');
-    VALUE  'Actual speed' : Speed    (UNIT := '%', DECIMALS := 1);
+    SLIDER 'Set speed'    : i_fSetSpeed (MIN := 0, MAX := 100, UNIT := '%');
+    VALUE  'Actual speed' : q_fSpeed    (UNIT := '%', DECIMALS := 1);
   END_GROUP
 END_DASHBOARD
 ```
 
 - Options stand in brackets behind the variable, with commas in between.
 - `GROUP` puts elements together in one box.
-- `ENABLE := CanStart` makes the button grey while the motor runs.
+- `ENABLE := q_bCanStart` makes the button grey while the motor runs.
 
 ## Step 4: A picture and a curve
 
@@ -74,17 +97,17 @@ RUN;
 
 DASHBOARD 'My motor'
   GROUP 'Operation'
-    BUTTON 'Start'     : StartBtn (COLOR := GREEN, ENABLE := CanStart);
-    BUTTON 'Stop'      : StopBtn  (COLOR := RED);
-    SLIDER 'Set speed' : SetSpeed (MIN := 0, MAX := 100, UNIT := '%');
+    BUTTON 'Start'     : i_bStartBtn (COLOR := GREEN, ENABLE := q_bCanStart);
+    BUTTON 'Stop'      : i_bStopBtn  (COLOR := RED);
+    SLIDER 'Set speed' : i_fSetSpeed (MIN := 0, MAX := 100, UNIT := '%');
   END_GROUP
 
   GROUP 'Drive'
-    MOTOR 'Motor' : Motor (SPEED := Speed, MAX := 100, UNIT := '%');
+    MOTOR 'Motor' : q_bMotor (SPEED := q_fSpeed, MAX := 100, UNIT := '%');
   END_GROUP
 
   GROUP 'Curve'
-    TREND : SetSpeed, Speed (UNIT := '%', SECONDS := 20, MIN := 0, MAX := 100);
+    TREND : i_fSetSpeed, q_fSpeed (UNIT := '%', SECONDS := 20, MIN := 0, MAX := 100);
   END_GROUP
 END_DASHBOARD
 ```
@@ -97,7 +120,7 @@ All elements with their options are in the [list of elements](elements).
 
 - **Let the program decide.** `ENABLE` only helps the operator. Whether the motor may start must be checked in the program as well.
 - **Green starts, red stops.** Use yellow for warnings.
-- **Say what is missing.** A line such as `VALUE 'Next step' : Message;` with a text from the program helps more than ten lamps. The example [One axis](start:one-axis) does this.
+- **Say what is missing.** A line such as `VALUE 'Next step' : s_sMessage;` with a text from the program helps more than ten lamps. The example [One axis](start:one-axis) does this.
 - **Few elements for each group.** The eye finds things faster.
 
 ## Typical problems
@@ -105,7 +128,7 @@ All elements with their options are in the [list of elements](elements).
 | What you see | Reason |
 |---|---|
 | A switch jumps back at once | The program itself writes this variable in every cycle. Use a variable that only the dashboard writes |
-| A button does nothing | The program does not read the variable. Check it with `SHOW StartBtn;` |
+| A button does nothing | The program does not read the variable. Check it with `SHOW i_bStartBtn;` |
 | An element is grey | Its `ENABLE` variable is FALSE |
 | Nothing reacts, the badge says STOP | The PLC is stopped. Press **Run PLC** |
 

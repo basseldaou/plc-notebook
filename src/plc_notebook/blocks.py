@@ -241,6 +241,12 @@ class UserLibrary(Versions):
         elif unit["enums"]:
             spelled = {t.u: t.text for t in lex(chunk.text)}
             info["members"] = [spelled[m] for m, _, _ in unit["enums"][0].members]
+        elif unit["types"]:
+            kind_of = unit["types"][0]
+            if hasattr(kind_of, "fields"):
+                info["members"] = [f"{f.text} : {type_text(f.type, self.names())}" for f in kind_of.fields]
+            else:
+                info["members"] = [type_text(kind_of.type, self.names())]
         else:
             info["members"] = [m.text for m in unit["interfaces"][0].members]
         return info
@@ -259,7 +265,7 @@ class UserLibrary(Versions):
         if not found:
             raise CellError("This cell has no FUNCTION_BLOCK, FUNCTION, INTERFACE or TYPE to save")
         for kind, name, text in found:
-            if kind == "TYPE" and len(parse_st(text)["enums"]) != 1:
+            if kind == "TYPE" and sum(len(parse_st(text)[k]) for k in ("enums", "types")) != 1:
                 raise CellError("Give every type its own TYPE ... END_TYPE, so that each can be saved by itself")
             if not self.versions(name):
                 self.check_new_name(name)

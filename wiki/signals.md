@@ -3,9 +3,9 @@ See what happens inside: values, the table of all variables, and the signal view
 
 | You want to … | Use |
 |---|---|
-| see a value once | `SHOW Motor, Speed;` |
+| see a value once | `SHOW q_bMotor, s_fSpeed;` |
 | see and change all variables live | `CONNECT;` |
-| see how signals change over time | `TRACE Motor, Speed;` |
+| see how signals change over time | `TRACE q_bMotor, s_fSpeed;` |
 | see a curve on the dashboard | the element `TREND` |
 
 ## The table of all variables

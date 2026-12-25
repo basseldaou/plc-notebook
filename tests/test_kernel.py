@@ -142,23 +142,23 @@ class KernelTest(unittest.TestCase):
                 status, out, _ = nb.run(code)
                 self.assertEqual(status, "ok", out)
                 self.assertEqual("<widget>" in out, "DASHBOARD" in code, out)
-        nb.run("PowerOn := TRUE;")
+        nb.run("i_bPowerOn := TRUE;")
         time.sleep(0.1)
-        nb.run("MoveBtn := TRUE;")
+        nb.run("i_bMoveBtn := TRUE;")
         time.sleep(0.5)
-        self.assertIn("DISCRETEMOTION", nb.run("SHOW X.State;")[1])
+        self.assertIn("DISCRETEMOTION", nb.run("SHOW s_fbAxisX.State;")[1])
         time.sleep(2.5)
-        self.assertRegex(nb.run("SHOW X.ActualPosition;")[1], r"= 300\b")
-        first.run("StartBtn := TRUE;")
+        self.assertRegex(nb.run("SHOW s_fbAxisX.ActualPosition;")[1], r"= 300\b")
+        first.run("i_bStartBtn := TRUE;")
         time.sleep(0.1)
-        self.assertRegex(first.run("SHOW Motor, CanStart;")[1], r"Motor +\= TRUE\n +CanStart = FALSE")
+        self.assertRegex(first.run("SHOW q_bMotor, q_bCanStart;")[1], r"q_bMotor +\= TRUE\n +q_bCanStart = FALSE")
         second = re.search(r"```\n(DASHBOARD 'Motor, second.*?)```", text, re.S).group(1)
         status, out, _ = nb.run(second)
         self.assertEqual((status, "<widget>" in out), ("ok", True), out)
         # the messages of the troubleshooting table
         for code, message in (("DASHBOARD 'x'\nLAMP : Moter;\nEND_DASHBOARD", "No variable 'Moter'"),
-                              ("DASHBOARD 'x'\nLAMP : Speed;\nEND_DASHBOARD", "must be of type BOOL, but it is LREAL"),
-                              ("DASHBOARD 'x'\nLAMP : Motor\nEND_DASHBOARD", "Expected ';'")):
+                              ("DASHBOARD 'x'\nLAMP : q_fSpeed;\nEND_DASHBOARD", "must be of type BOOL, but it is LREAL"),
+                              ("DASHBOARD 'x'\nLAMP : q_bMotor\nEND_DASHBOARD", "Expected ';'")):
             self.assertIn(message, first.run(code)[1])
 
     def test_recipes(self):
@@ -219,12 +219,12 @@ class KernelTest(unittest.TestCase):
                 shown = "\n".join(o["data"].get("text/plain", "") for c in nb.cells for o in c.get("outputs", [])
                                   if o["output_type"] == "display_data")
                 if path.name.startswith("01"):
-                    self.assertRegex(shown, r"delay\.Q +\= TRUE")
-                    self.assertRegex(shown, r"counter\.CV = 1\n +Full +\= FALSE")
+                    self.assertRegex(shown, r"s_fbDelay\.Q +\= TRUE")
+                    self.assertRegex(shown, r"s_fbCounter\.CV = 1\n +q_bFull +\= FALSE")
                 if path.name[:2] in ("11", "13", "16", "19"):
                     self.assertIn("Capture", shown)
                 if path.name.startswith("10"):
-                    self.assertRegex(shown, r"Batches = 1\n +Total +\= 850\n +Level +\= 0\n +Step +\= READY.*\n +Message = 'Recipe is valid'")
+                    self.assertRegex(shown, r"s_nBatches = 1\n +s_fTotal +\= 850\n +s_fLevel +\= 0\n +s_eStep +\= READY.*\n +s_sMessage = 'Recipe is valid'")
 
 
 if __name__ == "__main__":

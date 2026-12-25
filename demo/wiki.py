@@ -22,7 +22,7 @@ START = "https://basseldaou.github.io/plc-notebook/"
 WIKI = "https://github.com/basseldaou/plc-notebook/wiki"
 PAGES = {
     "Start": ("index", "first-steps", "how-a-plc-works"),
-    "Program": ("structured-text", "blocks", "functions", "commands"),
+    "Program": ("structured-text", "names-and-signals", "blocks", "functions", "commands"),
     "Operate and test": ("dashboard", "elements", "signals", "recipes"),
     "Motion": ("motion",),
     "Networks": ("networks", "profinet", "ethercat", "canopen", "modbus"),

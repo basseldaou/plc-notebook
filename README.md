@@ -34,7 +34,7 @@ To remove it: `python -m plc_notebook uninstall`, then `python -m pip uninstall 
 
 ## What a cell can contain
 
-**Declarations:** `PROGRAM`, `FUNCTION_BLOCK`, `FUNCTION`, `INTERFACE`, `TYPE` (enumerations), `VAR_GLOBAL`, `CONFIGURATION`,
+**Declarations:** `PROGRAM`, `FUNCTION_BLOCK`, `FUNCTION`, `INTERFACE`, `TYPE` (enumerations, structures and own type names), `VAR_GLOBAL`, `CONFIGURATION`,
 `RECIPE` for [recipes](#recipes), `NETWORK` for [a network between PLCs](#network), and `USES` for blocks from [your library](#library).
 All cells of a notebook together form one PLC project. Running a changed cell rebuilds and reloads the PLC with
 initial values, except for `VAR RETAIN` in programs and `VAR_GLOBAL RETAIN`. Running an unchanged cell leaves the PLC alone.
@@ -47,11 +47,11 @@ initial values, except for `VAR RETAIN` in programs and `VAR_GLOBAL RETAIN`. Run
 | `RUN;` `STOP;` | Start or stop the cyclic task |
 | `RESET;` | Initial values, then STOP. Variables in `VAR RETAIN` keep their values |
 | `STEP 10;` | Run exactly 10 cycles (in STOP) |
-| `StartBtn := TRUE;` | Write a value. Neighbouring writes take effect in the same cycle |
+| `i_bStartBtn := TRUE;` | Write a value. Neighbouring writes take effect in the same cycle |
 | `LOAD Shampoo_500ml;` | Write all values of a [recipe](#recipes) in the same cycle, or none. With a version: `LOAD Shampoo_500ml V2;` |
-| `TRACE Motor, delay.ET;` | Open the signal viewer. Without names: the inputs and outputs |
+| `TRACE q_bMotor, s_fbDelay.ET;` | Open the signal viewer. Without names: the inputs and outputs |
 | `CAPTURE Line;` | Open the telegram viewer of a [network](#network). Without a name: this notebook's first network |
-| `SHOW Motor, delay.ET;` | Print current values. Without names: all variables |
+| `SHOW q_bMotor, s_fbDelay.ET;` | Print current values. Without names: all variables |
 
 ## Live panel
 
@@ -72,9 +72,9 @@ New to this? Follow the step-by-step guide [Create a dashboard](docs/create-a-da
 ```
 DASHBOARD 'Conveyor'
   GROUP 'Operation'
-    BUTTON 'Start'    : StartBtn (COLOR := GREEN, ENABLE := Ready);
-    LAMP   'Running'  : Motor;
-    INPUT  'Velocity' : Speed (MIN := 0, MAX := 400, UNIT := 'mm/s');
+    BUTTON 'Start'    : i_bStartBtn (COLOR := GREEN, ENABLE := s_bReady);
+    LAMP   'Running'  : q_bMotor;
+    INPUT  'Velocity' : i_fSpeed (MIN := 0, MAX := 400, UNIT := 'mm/s');
   END_GROUP
 END_DASHBOARD
 ```
@@ -212,21 +212,21 @@ a mixing plant whose operator chooses, makes and changes recipes on the dashboar
 ```
 // Thick product: slow flow, and time for the foam
 RECIPE Shampoo_500ml
-  Volume := 500.0;          // ml
-  Settle := T#800ms;
-  Cap    := E_Cap.Pump;
+  s_fVolume := 500.0;        // ml
+  s_tSettle := T#800ms;
+  s_eCap    := E_Cap.Pump;
 END_RECIPE
 ```
 
-- Every line gives one variable a fixed value. Also possible: `SlotX[2]` or `drive.Limit`. Calculations are not.
+- Every line gives one variable a fixed value. Also possible: `s_aSlotX[2]` or `s_ipDrive.Limit`. Calculations are not.
 - Running the cell checks the recipe against the PLC, but does not load it.
 - **`LOAD Shampoo_500ml;`** checks all values first, then writes them between two PLC cycles. If one does not fit, none is written.
   Without a version, a recipe in a cell of the notebook has priority, otherwise the newest saved one is used.
 - If the program itself assigns a variable, it overwrites the value of the recipe. A recipe is for variables that the program only reads.
 - `RESET` gives the variables their initial values again. To keep the values of the recipe, declare them under `VAR RETAIN`.
 - The PLC accepts a recipe at any time. Let the program say when it is allowed, and use this in the dashboard:
-  `RECIPES 'Product' : Shampoo_500ml, Soap_250ml (ENABLE := CanLoad);`. `LOAD` and the sidebar do not check it.
-- With **`EDIT := EditMode`** the operator can also make and change recipes on the dashboard, while the `BOOL` `EditMode` is TRUE. They are saved in versions
+  `RECIPES 'Product' : Shampoo_500ml, Soap_250ml (ENABLE := s_bCanLoad);`. `LOAD` and the sidebar do not check it.
+- With **`EDIT := i_bEditMode`** the operator can also make and change recipes on the dashboard, while the `BOOL` `i_bEditMode` is TRUE. They are saved in versions
   in the folder `plc-recipes`. The list then shows the newest saved version of every recipe, and all saved recipes with the same variables as the first one.
 
 Press **Alt+R**, or click **Recipe** in the notebook toolbar, to load a saved recipe or to make a new one. The library sidebar (books icon)
@@ -254,7 +254,7 @@ The demo page has recipes in cells and dashboards, but no sidebar. It forgets sa
 - Write methods and properties inside the function block, before or after its code.
 - `PUBLIC`, `PRIVATE`, `PROTECTED` and `INTERNAL` are accepted. `INTERNAL` works like `PUBLIC`.
 - An interface variable must refer to a block before you use it, otherwise the PLC goes into FAULT. Test with
-  `drive <> 0`.
+  `s_ipDrive <> 0`.
 - The panel and the signal viewer show variables, not properties. Copy a property to a variable to see it.
 
 ## Motion control
@@ -288,9 +288,9 @@ with a simulated axis. The block, input and output names are those of the standa
 | `State` | State of the standard's state machine, for example `MC_AXIS_STATE.Standstill` |
 | `Homed`, `AxisErrorID`, `ErrorText` | Reference known, axis error, last error in words |
 
-Set it up with a call: `X(Modulo := 360.0, MaxVelocity := 500.0);`
+Set it up with a call: `s_fbAxisX(Modulo := 360.0, MaxVelocity := 500.0);`
 
-**Cam tables** have the type `MC_CAM_REF`: `cam(Master := masterPoints, Slave := slavePoints);` with two arrays of `LREAL`.
+**Cam tables** have the type `MC_CAM_REF`: `s_fbCam(Master := s_aMasterPoints, Slave := s_aSlavePoints);` with two arrays of `LREAL`.
 Between two points the slave starts and ends at rest. With `Linear := TRUE` it moves in a straight line.
 
 **ErrorID** (chosen by us, the standard leaves the numbers open):
@@ -340,9 +340,9 @@ Example: `11_profinet_filler.ipynb` with `12_profinet_capper.ipynb`.
 NETWORK Line : PROFINET
   CONTROLLER Filler;
   DEVICE Capper (UPDATE := T#16ms, WATCHDOG := 3)
-    Filler.BottleThere => Capper.BottleThere;
-    Capper.Done        => Filler.CapDone;
-    ONLINE             => Filler.CapperOnline;
+    Filler.q_bBottleThere => Capper.i_bBottleThere;
+    Capper.q_bDone        => Filler.i_bCapDone;
+    ONLINE                => Filler.i_bCapperOnline;
   END_DEVICE
 END_NETWORK
 ```
@@ -358,9 +358,9 @@ Example: `13_ethercat_winder.ipynb` with `14_ethercat_unwinder.ipynb` and `15_et
 NETWORK Web : ETHERCAT
   MASTER Winder (CYCLE := T#10ms);
   SLAVE Unwinder (WATCHDOG := T#100ms)
-    Winder.SetSpeed   => Unwinder.SetSpeed;
-    Unwinder.ActSpeed => Winder.UnwindSpeed;
-    ONLINE            => Winder.UnwindOnline;
+    Winder.q_fSetSpeed   => Unwinder.i_fSetSpeed;
+    Unwinder.q_fActSpeed => Winder.i_fUnwindSpeed;
+    ONLINE               => Winder.i_bUnwindOnline;
   END_SLAVE
 END_NETWORK
 ```
@@ -378,9 +378,9 @@ Example: `16_canopen_station.ipynb` with `17_canopen_pump.ipynb` and `18_canopen
 NETWORK Water : CANOPEN
   MANAGER Station (BITRATE := 250, CYCLE := T#50ms, HEARTBEAT := T#200ms);
   NODE Pump (ID := 2)
-    Station.SetSpeed => Pump.SetSpeed;
-    Pump.ActSpeed    => Station.PumpSpeed;
-    ONLINE           => Station.PumpOnline;
+    Station.q_fSetSpeed => Pump.i_fSetSpeed;
+    Pump.q_fActSpeed    => Station.i_fPumpSpeed;
+    ONLINE              => Station.i_bPumpOnline;
   END_NODE
 END_NETWORK
 ```
@@ -400,9 +400,9 @@ Example: `19_modbus_home.ipynb` with `20_modbus_meter.ipynb` and `21_modbus_batt
 NETWORK Energy : MODBUS
   CLIENT Home (CYCLE := T#100ms);
   SERVER Battery (TIMEOUT := T#1s)
-    Home.SetPower  => Battery.SetPower;
-    Battery.Charge => Home.Charge;
-    ONLINE         => Home.BatteryOnline;
+    Home.q_fSetPower  => Battery.i_fSetPower;
+    Battery.q_fCharge => Home.i_fCharge;
+    ONLINE            => Home.i_bBatteryOnline;
   END_SERVER
 END_NETWORK
 ```
@@ -415,7 +415,7 @@ END_NETWORK
 ### Rules for all networks
 
 - **Names:** the names in front of the dots are those behind `CONFIGURATION`. A network has one controller, master, manager or client and up to 8 devices, slaves, nodes or servers.
-- **Signals:** `BOOL`, numbers, `TIME` and enumerations. Both sides need the same type. For arrays, name one element: `buf[2]`.
+- **Signals:** `BOOL`, numbers, `TIME` and enumerations. Both sides need the same type. For arrays, name one element: `s_aBuffer[2]`.
 - **ONLINE:** TRUE while the partner is connected and its PLC is in RUN.
 - **If something fails:** with a lost connection, or if the partner is not in RUN, all received values become 0. A lost
   device is connected again by itself as soon as it can be reached.
@@ -456,7 +456,7 @@ cycle is visible, also when it happened before you opened the viewer.
 - **Read values:** point at the diagram. The names on the left show every signal's value at that moment.
 - **Measure:** click two points. The cursor catches signal changes near the pointer. A third click clears the marks.
 - **Keyboard:** arrow keys move by one cycle, with Shift to the next change. Enter sets a mark, Escape clears.
-- **Signals:** add or remove them in the viewer. Array elements such as `buf[2]` are recorded from the moment you add them.
+- **Signals:** add or remove them in the viewer. Array elements such as `s_aBuffer[2]` are recorded from the moment you add them.
 - **Save CSV:** saves the visible time range, one row per change. TIME values are in ms.
 
 The last 20,000 changes per signal are kept (at least 200 s in a 10 ms task). `RESET` or loading a changed program starts
@@ -475,6 +475,16 @@ END_CONFIGURATION
 
 Without a `CONFIGURATION`, the PLC is named after the notebook file and runs every 10 ms.
 
+## Rules in the examples
+
+All examples, templates and library blocks follow the same two rules. The test `tests/test_rules.py` checks them.
+
+- **Names say the kind of a variable**: `i_` input, `q_` output, `iq_` in and out, `s_` static (keeps its value), `t_` temporary (`VAR_TEMP`, new in every cycle), `g_` global, `cMaxSpeed` constant.
+- **And its type**, as in the TwinCAT convention: `q_bMotor` (BOOL), `s_nParts` (whole number), `i_fSpeed` (REAL), `i_tDelay` (TIME), `s_fbTimer` (block). Also `FB_Motor`, `F_Percent`, `E_Step`, `ST_Pump`.
+- **Inputs are read once** into temporary variables (`t_bStart := i_bStart;`), the code works with these, and **every output is written once at the end** (`q_bMotor := s_bMotor;`). An output is never read.
+
+The wiki explains [why](https://github.com/basseldaou/plc-notebook/wiki/Names-inputs-and-outputs).
+
 ## Behaviour
 
 - Each cycle reads inputs, runs the program, then writes outputs. A written input reaches the program in the next cycle.
@@ -489,8 +499,8 @@ Without a `CONFIGURATION`, the PLC is named after the notebook file and runs eve
 ## Limits
 
 - Soft real time: for simulation and testing, not for controlling a real machine.
-- One task and one program per PLC. `PRIORITY` is read but has no effect yet.
-- Not supported: `STRUCT`, multi-dimensional arrays, pointers, inheritance (`EXTENDS`), `THIS` and `SUPER`, ladder and function block diagrams.
+- Several tasks run one after the other in the order of their `PRIORITY` (0 comes first). A running task is not interrupted.
+- Not supported: pointers and references, inheritance (`EXTENDS`), `THIS` and `SUPER`, ladder and function block diagrams.
 
 ## Tests
 

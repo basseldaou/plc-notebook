@@ -6,7 +6,7 @@ from pathlib import Path
 import anywidget
 import traitlets
 
-from .engine.library import PRIM_INT
+from .engine.library import PRIM_INT, WHOLE
 from .layout import KINDS, MEMBERS
 from .project import CellError
 from .runtime import RuntimeFault
@@ -28,7 +28,7 @@ def _fits(needs, ts):
         return ts == "BOOL" or ts in _NUMBERS
     if needs == "BOOL":
         return ts == "BOOL"
-    return bool(ts) and not ts.startswith(("FB:", "ITF:", "ARRAY"))
+    return bool(ts) and not ts.startswith(WHOLE)
 
 
 class Dashboard(anywidget.AnyWidget):

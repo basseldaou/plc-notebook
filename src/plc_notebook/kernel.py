@@ -2,6 +2,7 @@
 import os
 import re
 import uuid
+from dataclasses import asdict
 from pathlib import Path
 
 from ipykernel.ipkernel import IPythonKernel
@@ -23,8 +24,8 @@ _MOTION = {n for cls in motion.BLOCKS for n, _ in cls.SIG["inputs"] + cls.SIG["o
 _MOTION |= set(motion.ENUMS).union(*motion.ENUMS.values())
 _WORDS = sorted(RESERVED | set(BUILTINS) | {s["text"] for s in STD_FBS.values()} | _MOTION | set(COMMANDS) |
                 {"CONFIGURATION", "END_CONFIGURATION", "RESOURCE", "END_RESOURCE", "ON", "TASK", "WITH", "INTERVAL",
-                 "PRIORITY", "GET", "SET", "TRUE", "FALSE", "BOOL", "INT", "DINT", "REAL", "LREAL", "TIME", "STRING", "WORD",
-                 "BYTE", "UINT", "UDINT", "END_DASHBOARD", "GROUP", "END_GROUP", "COLOR", "ENABLE", "UNIT", "DECIMALS",
+                 "PRIORITY", "SINGLE", "R_EDGE", "F_EDGE", "DATE", "TOD", "DT", "TIME_OF_DAY", "DATE_AND_TIME", "GET", "SET", "TRUE", "FALSE", "BOOL", "INT", "DINT", "REAL", "LREAL", "TIME", "STRING", "WORD",
+                 "DWORD", "LWORD", "SINT", "USINT", "LINT", "ULINT", "BYTE", "UINT", "UDINT", "END_DASHBOARD", "GROUP", "END_GROUP", "COLOR", "ENABLE", "UNIT", "DECIMALS",
                  "SECONDS", "USES", "RECIPE", "END_RECIPE", "NETWORK", "END_NETWORK", "PROFINET", "CONTROLLER", "DEVICE", "END_DEVICE", "UPDATE", "WATCHDOG", "ONLINE",
                  "ETHERCAT", "MASTER", "SLAVE", "END_SLAVE", "CYCLE",
                  "CANOPEN", "MANAGER", "NODE", "END_NODE", "BITRATE", "HEARTBEAT", "ID",
@@ -122,7 +123,7 @@ class PlcKernel(IPythonKernel):
             self._print("OK. Waiting for a PROGRAM before a PLC can be started.")
             return self._tell_others(chunks)
         info = self.client.call("download", name=cfg.name, source=source, origins=origins, cycle_ms=cfg.cycle_ms,
-                                program=cfg.program)
+                                program=cfg.program, tasks=[asdict(t) for t in cfg.tasks])
         self.current = info["name"]
         what = "loaded" if info["changed"] else "unchanged"
         for name, version in self.project.uses.items():

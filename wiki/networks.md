@@ -28,16 +28,16 @@ Each PLC has its own tab with an ordinary program. Only the tab of the leading P
 NETWORK Line : PROFINET
   CONTROLLER Filler;
   DEVICE Capper
-    Filler.BottleThere => Capper.BottleThere;
-    Capper.Done        => Filler.CapDone;
-    ONLINE             => Filler.CapperOnline;
+    Filler.q_bBottleThere => Capper.i_bBottleThere;
+    Capper.q_bDone        => Filler.i_bCapDone;
+    ONLINE                => Filler.i_bCapperOnline;
   END_DEVICE
 END_NETWORK
 ```
 
 - `Line` is the name of the network. `Filler` and `Capper` are the names of the PLCs, from their `CONFIGURATION`.
 - **Each arrow is one signal.** It goes from the left to the right. Both variables need the same type.
-- Possible are `BOOL`, numbers, `TIME` and enumerations. Of a list, name one element: `Values[2]`.
+- Possible are `BOOL`, numbers, `TIME` and enumerations. Of a list, name one element: `s_aValues[2]`.
 - `ONLINE` becomes TRUE while the partner is connected and runs.
 - A network has one leading PLC and up to 8 others.
 
@@ -49,8 +49,8 @@ All received values become 0, and `ONLINE` becomes FALSE. As soon as the partner
 
 Your program must be ready for this. Good practice:
 
-- **Work only while the partner is online:** `Motor := Start AND PartnerOnline;`
-- **Let 0 be the safe value.** A signal called `Allowed` is better than one called `Blocked`: if the cable breaks, `Allowed` becomes FALSE and the machine stops.
+- **Work only while the partner is online:** `q_bMotor := t_bStart AND t_bPartnerOnline;`
+- **Let 0 be the safe value.** A signal called `q_bAllowed` is better than one called `q_bBlocked`: if the cable breaks, `q_bAllowed` becomes FALSE and the machine stops.
 - **Try it.** Press **Unplug cable** and watch the machine.
 
 ## Telegram viewer

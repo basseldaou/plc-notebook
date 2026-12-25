@@ -43,19 +43,19 @@
           "id": "program",
           "label": "&Program",
           "name": "PLC_PRG",
-          "code": "PROGRAM ${name}\nVAR\n    // Input  AT %IX0.0 : BOOL;\n    // Output AT %QX0.0 : BOOL;\nEND_VAR\n\n// Code that runs in every cycle\n\nEND_PROGRAM"
+          "code": "PROGRAM ${name}\nVAR\n    // i_bStart AT %IX0.0 : BOOL;     input\n    // q_bMotor AT %QX0.0 : BOOL;     output\n    // s_nParts : INT;                static: keeps its value\nEND_VAR\nVAR_TEMP\n    // t_bStart : BOOL;               temporary: new in every cycle\nEND_VAR\n\n// Read the inputs, for example  t_bStart := i_bStart;\n\n// Code that runs in every cycle\n\n// Write each output once, for example  q_bMotor := t_bStart;\n\nEND_PROGRAM"
         },
         {
           "id": "function-block",
           "label": "Function &block",
           "name": "FB_New",
-          "code": "FUNCTION_BLOCK ${name}\nVAR_INPUT\n    Enable : BOOL;\nEND_VAR\nVAR_OUTPUT\n    Done : BOOL;\nEND_VAR\nVAR\n    // Keeps its value between calls\nEND_VAR\n\nDone := Enable;\n\nEND_FUNCTION_BLOCK"
+          "code": "FUNCTION_BLOCK ${name}\nVAR_INPUT\n    i_bEnable : BOOL;\nEND_VAR\nVAR_OUTPUT\n    q_bDone : BOOL;\nEND_VAR\nVAR\n    // Static (s_): keeps its value between calls\nEND_VAR\nVAR_TEMP\n    // Temporary (t_): new in every call\n    t_bEnable : BOOL;\n    t_bDone   : BOOL;\nEND_VAR\n\n// Read the inputs\nt_bEnable := i_bEnable;\n\n// Work only with static and temporary variables\nt_bDone := t_bEnable;\n\n// Write the outputs\nq_bDone := t_bDone;\n\nEND_FUNCTION_BLOCK"
         },
         {
           "id": "function",
           "label": "&Function",
           "name": "F_New",
-          "code": "FUNCTION ${name} : REAL\nVAR_INPUT\n    Value : REAL;\nEND_VAR\n\n${name} := Value;\n\nEND_FUNCTION"
+          "code": "FUNCTION ${name} : REAL\nVAR_INPUT\n    i_fValue : REAL;\nEND_VAR\nVAR\n    t_fResult : REAL;    // in a function, all of these are temporary\nEND_VAR\n\nt_fResult := i_fValue;\n\n// Write the result\n${name} := t_fResult;\n\nEND_FUNCTION"
         },
         {
           "id": "interface",
@@ -66,9 +66,9 @@
         {
           "id": "property",
           "label": "Interface p&roperty",
-          "name": "Value",
+          "name": "fValue",
           "unitName": "I_New",
-          "code": "INTERFACE ${name}\n    PROPERTY Value : REAL\n        GET\n        END_GET\n        SET\n        END_SET\n    END_PROPERTY\nEND_INTERFACE",
+          "code": "INTERFACE ${name}\n    PROPERTY fValue : REAL\n        GET\n        END_GET\n        SET\n        END_SET\n    END_PROPERTY\nEND_INTERFACE",
           "interfaceCode": "    PROPERTY ${name} : REAL\n        GET\n        END_GET\n        SET\n        END_SET\n    END_PROPERTY",
           "blockCode": "PROPERTY ${name} : REAL\nGET\n    ${name} := 0.0;         // the value to return\nEND_GET\nSET\n    // ${name} holds the value that was written\nEND_SET\nEND_PROPERTY"
         },
@@ -85,25 +85,25 @@
           "id": "network",
           "label": "PROFI&NET network",
           "name": "Line",
-          "code": "// Run this in the notebook of the controller. PLC_1 and PLC_2 are the names behind CONFIGURATION\nNETWORK ${name} : PROFINET\n  CONTROLLER PLC_1;\n\n  DEVICE PLC_2 (UPDATE := T#16ms, WATCHDOG := 3)\n    PLC_1.Command => PLC_2.Command;\n    PLC_2.Done    => PLC_1.Done;\n    // ONLINE     => PLC_1.Partner;       // TRUE while connected\n  END_DEVICE\nEND_NETWORK"
+          "code": "// Run this in the notebook of the controller. PLC_1 and PLC_2 are the names behind CONFIGURATION\nNETWORK ${name} : PROFINET\n  CONTROLLER PLC_1;\n\n  DEVICE PLC_2 (UPDATE := T#16ms, WATCHDOG := 3)\n    PLC_1.q_bCommand => PLC_2.i_bCommand;\n    PLC_2.q_bDone    => PLC_1.i_bDone;\n    // ONLINE        => PLC_1.i_bPartner;      // TRUE while connected\n  END_DEVICE\nEND_NETWORK"
         },
         {
           "id": "ethercat",
           "label": "&EtherCAT network",
           "name": "Line",
-          "code": "// Run this in the notebook of the master. PLC_1 and PLC_2 are the names behind CONFIGURATION\nNETWORK ${name} : ETHERCAT\n  MASTER PLC_1 (CYCLE := T#10ms);\n\n  SLAVE PLC_2 (WATCHDOG := T#100ms)\n    PLC_1.Command => PLC_2.Command;\n    PLC_2.Done    => PLC_1.Done;\n    // ONLINE     => PLC_1.Partner;       // TRUE while connected\n  END_SLAVE\nEND_NETWORK"
+          "code": "// Run this in the notebook of the master. PLC_1 and PLC_2 are the names behind CONFIGURATION\nNETWORK ${name} : ETHERCAT\n  MASTER PLC_1 (CYCLE := T#10ms);\n\n  SLAVE PLC_2 (WATCHDOG := T#100ms)\n    PLC_1.q_bCommand => PLC_2.i_bCommand;\n    PLC_2.q_bDone    => PLC_1.i_bDone;\n    // ONLINE        => PLC_1.i_bPartner;      // TRUE while connected\n  END_SLAVE\nEND_NETWORK"
         },
         {
           "id": "canopen",
           "label": "&CANopen network",
           "name": "Line",
-          "code": "// Run this in the notebook of the manager. PLC_1 and PLC_2 are the names behind CONFIGURATION\nNETWORK ${name} : CANOPEN\n  MANAGER PLC_1 (BITRATE := 250, CYCLE := T#50ms, HEARTBEAT := T#200ms);\n\n  NODE PLC_2 (ID := 2)\n    PLC_1.Command => PLC_2.Command;\n    PLC_2.Done    => PLC_1.Done;\n    // ONLINE     => PLC_1.Partner;       // TRUE while connected\n  END_NODE\nEND_NETWORK"
+          "code": "// Run this in the notebook of the manager. PLC_1 and PLC_2 are the names behind CONFIGURATION\nNETWORK ${name} : CANOPEN\n  MANAGER PLC_1 (BITRATE := 250, CYCLE := T#50ms, HEARTBEAT := T#200ms);\n\n  NODE PLC_2 (ID := 2)\n    PLC_1.q_bCommand => PLC_2.i_bCommand;\n    PLC_2.q_bDone    => PLC_1.i_bDone;\n    // ONLINE        => PLC_1.i_bPartner;      // TRUE while connected\n  END_NODE\nEND_NETWORK"
         },
         {
           "id": "modbus",
           "label": "Mo&dbus TCP network",
           "name": "Line",
-          "code": "// Run this in the notebook of the client. PLC_1 and PLC_2 are the names behind CONFIGURATION\nNETWORK ${name} : MODBUS\n  CLIENT PLC_1 (CYCLE := T#100ms);\n\n  SERVER PLC_2 (TIMEOUT := T#1s)\n    PLC_1.Command => PLC_2.Command;\n    PLC_2.Done    => PLC_1.Done;\n    // ONLINE     => PLC_1.Partner;       // TRUE while connected\n  END_SERVER\nEND_NETWORK"
+          "code": "// Run this in the notebook of the client. PLC_1 and PLC_2 are the names behind CONFIGURATION\nNETWORK ${name} : MODBUS\n  CLIENT PLC_1 (CYCLE := T#100ms);\n\n  SERVER PLC_2 (TIMEOUT := T#1s)\n    PLC_1.q_bCommand => PLC_2.i_bCommand;\n    PLC_2.q_bDone    => PLC_1.i_bDone;\n    // ONLINE        => PLC_1.i_bPartner;      // TRUE while connected\n  END_SERVER\nEND_NETWORK"
         }
       ],
       "items": {

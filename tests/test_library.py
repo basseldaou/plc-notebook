@@ -6,7 +6,7 @@ import helpers  # noqa: F401
 from plc_notebook.blocks import UserLibrary, uses_line
 from plc_notebook.catalog import STATEMENTS, catalog
 from plc_notebook.engine import VirtualPLC, compile_st, lex
-from plc_notebook.engine.library import BUILTINS, STD_FBS
+from plc_notebook.engine.library import BUILTINS, OPERATORS, STD_FBS
 from plc_notebook.librarian import _NO_CODE, Librarian, from_js, to_js
 from plc_notebook.project import CellError, Project, split_cell
 
@@ -202,7 +202,7 @@ class Catalog(unittest.TestCase):
     def test_complete_and_every_example_runs(self):
         blocks = [b for part in catalog().values() for b in part]
         names = {b["name"].upper() for b in blocks}
-        self.assertEqual(names - {"INT_TO_REAL"}, set(STD_FBS) | set(BUILTINS))
+        self.assertEqual(names - {"INT_TO_REAL"}, set(STD_FBS) | set(BUILTINS) - set(OPERATORS))
         for b in blocks:
             with self.subTest(b["name"]):
                 plc = VirtualPLC(b["example"], verbose=False)
@@ -250,25 +250,25 @@ class Insert(WithFolder):
 
     def test_result_is_neat(self):
         out, r = self.insert("TON", [""])
-        self.assertEqual(out[0], "PROGRAM PLC_PRG\nVAR\n    timer : TON;\nEND_VAR\n\ntimer(IN := FALSE, PT := T#1s);\n\n"
+        self.assertEqual(out[0], "PROGRAM PLC_PRG\nVAR\n    s_fbTimer : TON;\nEND_VAR\n\ns_fbTimer(IN := FALSE, PT := T#1s);\n\n"
                                  "END_PROGRAM")
         self.assertEqual(len(r["ranges"]), 2)
         out, _ = self.insert("TON", out, cursor=len(out[0]))
-        self.assertIn("    timer : TON;\n    timer2 : TON;\nEND_VAR", out[0])
-        self.assertIn("PT := T#1s);\ntimer2(IN", out[0])
+        self.assertIn("    s_fbTimer : TON;\n    s_fbTimer2 : TON;\nEND_VAR", out[0])
+        self.assertIn("PT := T#1s);\ns_fbTimer2(IN", out[0])
 
     def test_place_and_existing_axis(self):
         text = ("PROGRAM P\nVAR\n    X : AXIS_REF;\n    a : BOOL;\nEND_VAR\nIF a THEN  // 😀 go\n    a := FALSE;\nEND_IF;\n"
                 "power(Axis := X,\n    Enable := TRUE);\nEND_PROGRAM")
         text = text.replace("a : BOOL;", "a : BOOL;\n    power : MC_Power;")
         out, _ = self.insert("MC_Halt", [text], cursor=to_js(text, text.index("go") + 1), section="plcopen")
-        self.assertIn("go\n    halt(Axis := X, Execute := FALSE);\n    a := FALSE;", out[0])
+        self.assertIn("go\n    s_fbHalt(Axis := X, Execute := FALSE);\n    a := FALSE;", out[0])
         compile_st(out[0])
         out, _ = self.insert("MC_Halt", [text], cursor=to_js(text, text.index("Axis := X")), section="plcopen")
-        self.assertIn("Enable := TRUE);\nhalt(Axis := X", out[0])
+        self.assertIn("Enable := TRUE);\ns_fbHalt(Axis := X", out[0])
         out, _ = self.insert("MC_GearIn", [text], cursor=0, section="plcopen")
-        self.assertIn("    axis2 : AXIS_REF;\n", out[0])
-        self.assertIn("Master := X, Slave := axis2", out[0].replace(",\n    ", ", "))
+        self.assertIn("    s_fbAxis : AXIS_REF;\n", out[0])
+        self.assertIn("Master := X, Slave := s_fbAxis", out[0].replace(",\n    ", ", "))
         compile_st(out[0])
 
     def test_awkward_programs(self):
@@ -294,20 +294,20 @@ class Insert(WithFolder):
     def test_function(self):
         text = "PROGRAM P VAR r : REAL; END_VAR r := ; END_PROGRAM"
         out, _ = self.insert("LIMIT", [text], cursor=text.index(" ; END_P") + 1)
-        self.assertIn("r := LIMIT(Min, Value, Max); END", out[0])
+        self.assertIn("r := LIMIT(MN, IN, MX); END", out[0])
         # no value is missing there: a statement of its own
         for cursor in (0, text.index("VAR") + 1, len(text)):
             out, _ = self.insert("LIMIT", [text.replace(":= ;", ":= 1.0;")], cursor=cursor)
-            self.assertIn("r := 1.0;\nresult := LIMIT(Min, Value, Max);\n END_PROGRAM", out[0])
+            self.assertIn("r := 1.0;\nresult := LIMIT(MN, IN, MX);\n END_PROGRAM", out[0])
         self.assertIn("result := TIME();", self.insert("TIME", [""])[0][0])
 
     def test_function_takes_the_place_of_a_value(self):
-        for text, want in (("a := |;", "a := LIMIT(Min, Value, Max);"), ("a :=|;", "a := LIMIT(Min, Value, Max);"),
-                           ("a := b + |;", "a := b + LIMIT(Min, Value, Max);"), ("IF | THEN\nEND_IF;", "IF LIMIT(Min, Value, Max) THEN"),
-                           ("IF [condition] THEN\nEND_IF;", "IF LIMIT(Min, Value, Max) THEN"),
-                           ("a := ABS([X]);", "a := ABS(LIMIT(Min, Value, Max));"),
+        for text, want in (("a := |;", "a := LIMIT(MN, IN, MX);"), ("a :=|;", "a := LIMIT(MN, IN, MX);"),
+                           ("a := b + |;", "a := b + LIMIT(MN, IN, MX);"), ("IF | THEN\nEND_IF;", "IF LIMIT(MN, IN, MX) THEN"),
+                           ("IF [condition] THEN\nEND_IF;", "IF LIMIT(MN, IN, MX) THEN"),
+                           ("a := ABS([X]);", "a := ABS(LIMIT(MN, IN, MX));"),
                            ("a := con|dition;", "a := condition;\nresult := LIMIT"), ("[timer](IN := b);", "timer(IN := b);\nresult := LIMIT"),
-                           ("// a |word\na := 1;", "// a word\nresult := LIMIT(Min, Value, Max);\na := 1;"),
+                           ("// a |word\na := 1;", "// a word\nresult := LIMIT(MN, IN, MX);\na := 1;"),
                            ("a := '|x';", "a := 'x';\nresult := LIMIT"), ("[a] := 1;", "a := 1;\nresult := LIMIT")):
             with self.subTest(text):
                 text = f"PROGRAM P\n{text}\nEND_PROGRAM"
@@ -322,8 +322,8 @@ class Insert(WithFolder):
         text = ("FUNCTION F : INT\nVAR_INPUT\n    x : BOOL;\nEND_VAR\nVAR\n    \nEND_VAR\n|\nF := counter.CV;\nEND_FUNCTION\n"
                 "PROGRAM P\nVAR\n    n : INT; b : BOOL;\nEND_VAR\nb := NOT b;\nn := F(b);\nEND_PROGRAM").replace("counter.CV", "0")
         out, _ = self.insert("CTU", [text.replace("|", "")], cursor=text.index("|"))
-        self.assertIn("VAR_STAT\n    counter : CTU;\nEND_VAR\ncounter(", out[0])
-        plc = VirtualPLC(out[0].replace("CU := FALSE", "CU := x").replace("F := 0", "F := counter.CV"), verbose=False)
+        self.assertIn("VAR_STAT\n    s_fbCounter : CTU;\nEND_VAR\ns_fbCounter(", out[0])
+        plc = VirtualPLC(out[0].replace("CU := FALSE", "CU := x").replace("F := 0", "F := s_fbCounter.CV"), verbose=False)
         for _ in range(6):
             plc.scan()
         self.assertEqual(plc["P.n"], 3)                                  # it remembers between the calls
@@ -331,8 +331,8 @@ class Insert(WithFolder):
         self.assertEqual(plc.scan() and plc["P.n"] or plc["P.n"], 1)     # and forgets with RESET
         text = ("FUNCTION_BLOCK F\nVAR\n\nEND_VAR\nMETHOD M : BOOL\nM := TRUE;|\nEND_METHOD\nEND_FUNCTION_BLOCK\nPROGRAM P\nEND_PROGRAM")
         out, _ = self.insert("TON", [text.replace("|", "")], cursor=text.index("|"))
-        self.assertIn("F\nVAR\n    timer : TON;\nEND_VAR\nMETHOD", out[0])
-        self.assertIn("M := TRUE;\ntimer(IN := FALSE, PT := T#1s);\nEND_METHOD", out[0])
+        self.assertIn("F\nVAR\n    s_fbTimer : TON;\nEND_VAR\nMETHOD", out[0])
+        self.assertIn("M := TRUE;\ns_fbTimer(IN := FALSE, PT := T#1s);\nEND_METHOD", out[0])
         compile_st(out[0])
 
     def test_names_in_a_configuration_are_no_programs(self):
@@ -384,8 +384,8 @@ class Insert(WithFolder):
                         self.assertTrue(all(w in rest for w in old), out[0])
                         left = iter(comments(out[0]))
                         self.assertTrue(all(c in left for c in notes), out[0])
-                        ready = out[0].replace("condition", "(1 = 2)").replace("result := LIMIT(Min, Value, Max)", ";")
-                        compile_st(ready.replace("LIMIT(Min, Value, Max)", "1.0"))
+                        ready = out[0].replace("condition", "(1 = 2)").replace("result := LIMIT(MN, IN, MX)", ";")
+                        compile_st(ready.replace("LIMIT(MN, IN, MX)", "1.0"))
 
     def test_user_block_brings_its_version(self):
         self.lib.save(MOTOR, {})
@@ -396,7 +396,7 @@ class Insert(WithFolder):
         self.project(*out[1:]).build()
         out, _ = self.insert("FB_Motor", out, 2, 10, "user", 2)
         self.assertEqual((len(out), out[1]), (3, "USES FB_Motor V2;"))
-        self.assertIn("motor2(Enable := FALSE, Delay := T#1s);", out[2])
+        self.assertIn("fbMotor2(Enable := FALSE, Delay := T#1s);", out[2])
         out, r = self.insert("FB_Motor", ["USES FB_Other V3;\n" + prog], 0, 25, "user", 1)
         self.assertTrue(out[0].startswith("USES FB_Other V3, FB_Motor V1;\nPROGRAM"))
         out, _ = self.insert("FB_Motor", [prog], 0, 10, "user", None)      # no version: the newest
@@ -464,15 +464,16 @@ class Statements(WithFolder):
 
     def test_loop_variable(self):
         out = self.put("for", "PROGRAM P\n|\nEND_PROGRAM")
-        self.assertEqual(out, "PROGRAM P\nVAR\n    i : INT;\nEND_VAR\nFOR i := 1 TO 10 DO\n    // runs 10 times in one cycle\n"
+        self.assertEqual(out, "PROGRAM P\nVAR_TEMP\n    t_nIndex : INT;\nEND_VAR\nFOR t_nIndex := 1 TO 10 DO\n    // runs 10 times in one cycle\n"
                               "END_FOR;\nEND_PROGRAM")
-        self.assertEqual(self.chosen, ["i", "i"])
+        self.assertEqual(self.chosen, ["t_nIndex", "t_nIndex"])
         out = self.put("for", out.replace("END_FOR;", "END_FOR;|"))         # below the loop: the same variable
-        self.assertEqual((out.count("FOR i :="), out.count(": INT;"), self.chosen), (2, 1, ["10"]))
+        self.assertEqual((out.count("FOR t_nIndex :="), out.count(": INT;"), self.chosen), (2, 1, ["10"]))
         out = self.put("for", out.replace("one cycle", "one cycle|", 1))    # inside a loop: another one
-        self.assertIn("    j : INT;", out)
-        self.assertIn("    FOR j := 1 TO 10 DO", out)
+        self.assertIn("    t_nIndex2 : INT;", out)
+        self.assertIn("    FOR t_nIndex2 := 1 TO 10 DO", out)
         compile_st(out)
+        self.assertEqual(self.put("for", "", 0).split("\nFOR ")[0].strip(), "PROGRAM PLC_PRG\nVAR_TEMP\n    t_nIndex : INT;\nEND_VAR")     # no empty VAR
 
     def test_without_a_place(self):
         self.assertIn("PROGRAM PLC_PRG", self.put("if", "", 0))

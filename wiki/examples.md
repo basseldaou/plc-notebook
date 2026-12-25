@@ -46,12 +46,24 @@ A press may close only while **both** buttons are pressed.
 
 ```st
 PROGRAM PLC_PRG
-VAR
-    Left, Right : BOOL;
-    Press       : BOOL;
+VAR_INPUT
+    i_bLeft, i_bRight : BOOL;
+END_VAR
+VAR_OUTPUT
+    q_bPress : BOOL;
+END_VAR
+VAR_TEMP
+    // Local copies of the inputs
+    t_bLeft  : BOOL;
+    t_bRight : BOOL;
 END_VAR
 
-Press := Left AND Right;
+// Read the inputs
+t_bLeft := i_bLeft;
+t_bRight := i_bRight;
+
+// Write the outputs
+q_bPress := t_bLeft AND t_bRight;
 END_PROGRAM
 ```
 
@@ -69,30 +81,33 @@ Red 4 s, green 4 s, yellow 1 s, and again from the beginning.
 TYPE E_Light : (Red, Green, Yellow); END_TYPE
 
 PROGRAM PLC_PRG
+VAR_OUTPUT
+    q_bRedLamp, q_bYellowLamp, q_bGreenLamp : BOOL;
+END_VAR
 VAR
-    Light  : E_Light;
-    phase  : TON;
-    Length : TIME;
-    RedLamp, YellowLamp, GreenLamp : BOOL;
+    s_eLight  : E_Light;
+    s_fbPhase : TON;
+    s_tLength : TIME;
 END_VAR
 
-CASE Light OF
-    E_Light.Red, E_Light.Green: Length := T#4s;
-    E_Light.Yellow:             Length := T#1s;
+CASE s_eLight OF
+    E_Light.Red, E_Light.Green: s_tLength := T#4s;
+    E_Light.Yellow:             s_tLength := T#1s;
 END_CASE
 
-phase(IN := NOT phase.Q, PT := Length);
-IF phase.Q THEN
-    CASE Light OF
-        E_Light.Red:    Light := E_Light.Green;
-        E_Light.Green:  Light := E_Light.Yellow;
-        E_Light.Yellow: Light := E_Light.Red;
+s_fbPhase(IN := NOT s_fbPhase.Q, PT := s_tLength);
+IF s_fbPhase.Q THEN
+    CASE s_eLight OF
+        E_Light.Red:    s_eLight := E_Light.Green;
+        E_Light.Green:  s_eLight := E_Light.Yellow;
+        E_Light.Yellow: s_eLight := E_Light.Red;
     END_CASE
 END_IF
 
-RedLamp := Light = E_Light.Red;
-YellowLamp := Light = E_Light.Yellow;
-GreenLamp := Light = E_Light.Green;
+// Write the outputs
+q_bRedLamp := s_eLight = E_Light.Red;
+q_bYellowLamp := s_eLight = E_Light.Yellow;
+q_bGreenLamp := s_eLight = E_Light.Green;
 END_PROGRAM
 ```
 
@@ -100,9 +115,9 @@ END_PROGRAM
 RUN;
 
 DASHBOARD 'Traffic light'
-  LAMP 'Red'    : RedLamp    (COLOR := RED);
-  LAMP 'Yellow' : YellowLamp (COLOR := YELLOW);
-  LAMP 'Green'  : GreenLamp  (COLOR := GREEN);
+  LAMP 'Red'    : q_bRedLamp    (COLOR := RED);
+  LAMP 'Yellow' : q_bYellowLamp (COLOR := YELLOW);
+  LAMP 'Green'  : q_bGreenLamp  (COLOR := GREEN);
 END_DASHBOARD
 ```
 
@@ -116,19 +131,38 @@ A car park has 20 places. Sensors at the entrance and at the exit report each ca
 
 ```st new
 PROGRAM PLC_PRG
+VAR_INPUT
+    i_bCarIn, i_bCarOut : BOOL;
+END_VAR
+VAR_OUTPUT
+    q_nFree : INT;
+    q_bFull : BOOL;
+END_VAR
 VAR
-    CarIn, CarOut : BOOL;
-    cars  : CTUD;
-    Free  : INT;
-    Full  : BOOL;
+    s_fbCars : CTUD;
+
+    // Values of the outputs, kept until the next cycle
+    s_bFull  : BOOL;
+END_VAR
+VAR_TEMP
+    // Local copies of the inputs
+    t_bCarIn  : BOOL;
+    t_bCarOut : BOOL;
 END_VAR
 VAR CONSTANT
-    Places : INT := 20;
+    cPlaces : INT := 20;
 END_VAR
 
-cars(CU := CarIn AND NOT Full, CD := CarOut AND cars.CV > 0, RESET := FALSE, LOAD := FALSE, PV := Places);
-Full := cars.QU;
-Free := Places - cars.CV;
+// Read the inputs
+t_bCarIn := i_bCarIn;
+t_bCarOut := i_bCarOut;
+
+s_fbCars(CU := t_bCarIn AND NOT s_bFull, CD := t_bCarOut AND s_fbCars.CV > 0, RESET := FALSE, LOAD := FALSE, PV := cPlaces);
+s_bFull := s_fbCars.QU;
+
+// Write the outputs
+q_bFull := s_bFull;
+q_nFree := cPlaces - s_fbCars.CV;
 END_PROGRAM
 ```
 
@@ -136,10 +170,10 @@ END_PROGRAM
 RUN;
 
 DASHBOARD 'Car park'
-  BUTTON 'Car drives in'  : CarIn;
-  BUTTON 'Car drives out' : CarOut;
-  VALUE  'Free places'    : Free;
-  LAMP   'Full'           : Full (COLOR := RED);
+  BUTTON 'Car drives in'  : i_bCarIn;
+  BUTTON 'Car drives out' : i_bCarOut;
+  VALUE  'Free places'    : q_nFree;
+  LAMP   'Full'           : q_bFull (COLOR := RED);
 END_DASHBOARD
 ```
 
@@ -153,23 +187,31 @@ Heat below 19 °C, stop above 21 °C. Simulate the room: it gets warmer with hea
 
 ```st new
 PROGRAM PLC_PRG
+VAR_OUTPUT
+    q_bHeating : BOOL;
+END_VAR
 VAR
-    Room    : REAL := 15.0;     // °C
-    Heating : BOOL;
+    s_fRoom    : REAL := 15.0;    // °C
+
+    // Values of the outputs, kept until the next cycle
+    s_bHeating : BOOL;
 END_VAR
 
-IF Room < 19.0 THEN
-    Heating := TRUE;
-ELSIF Room > 21.0 THEN
-    Heating := FALSE;
+IF s_fRoom < 19.0 THEN
+    s_bHeating := TRUE;
+ELSIF s_fRoom > 21.0 THEN
+    s_bHeating := FALSE;
 END_IF
 
 // the simulated room
-IF Heating THEN
-    Room := Room + 0.01;
+IF s_bHeating THEN
+    s_fRoom := s_fRoom + 0.01;
 ELSE
-    Room := Room - 0.005;
+    s_fRoom := s_fRoom - 0.005;
 END_IF
+
+// Write the outputs
+q_bHeating := s_bHeating;
 END_PROGRAM
 ```
 
@@ -177,9 +219,9 @@ END_PROGRAM
 RUN;
 
 DASHBOARD 'Heating'
-  LAMP  'Heating' : Heating (COLOR := RED);
-  VALUE 'Room'    : Room (UNIT := '°C', DECIMALS := 1);
-  TREND 'Temperature' : Room (SECONDS := 30, MIN := 14, MAX := 23);
+  LAMP  'Heating' : q_bHeating (COLOR := RED);
+  VALUE 'Room'    : s_fRoom (UNIT := '°C', DECIMALS := 1);
+  TREND 'Temperature' : s_fRoom (SECONDS := 30, MIN := 14, MAX := 23);
 END_DASHBOARD
 ```
 

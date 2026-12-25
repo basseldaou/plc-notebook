@@ -47,7 +47,7 @@ Every line has the form `ELEMENT 'Text' : Variable (OPTION := value);`
 
 ## MOTOR
 
-`MOTOR 'Drive' : Motor (SPEED := Speed, MAX := 100, UNIT := '%');`
+`MOTOR 'Drive' : q_bMotor (SPEED := s_fSpeed, MAX := 100, UNIT := '%');`
 
 | Option | Meaning |
 |---|---|
@@ -57,7 +57,7 @@ Every line has the form `ELEMENT 'Text' : Variable (OPTION := value);`
 
 ## CONVEYOR
 
-`CONVEYOR 'Line' : Motor (POSITION := Bottle, COUNT := Bottles, MAX := 6);`
+`CONVEYOR 'Line' : q_bMotor (POSITION := s_fBottle, COUNT := s_nBottles, MAX := 6);`
 
 | Option | Meaning |
 |---|---|
@@ -68,7 +68,7 @@ Every line has the form `ELEMENT 'Text' : Variable (OPTION := value);`
 
 ## MIXER
 
-`MIXER 'Plant' : WaterValve, SoapValve (LEVEL := Level, MAX := 1000, UNIT := 'kg', LABELS := 'Water, Soap');`
+`MIXER 'Plant' : q_bWaterValve, q_bSoapValve (LEVEL := s_fLevel, MAX := 1000, UNIT := 'kg', LABELS := 'Water, Soap');`
 
 | Option | Meaning |
 |---|---|
@@ -82,7 +82,7 @@ Every line has the form `ELEMENT 'Text' : Variable (OPTION := value);`
 
 ## ENERGY
 
-`ENERGY : Solar, Grid, Battery, House (LEVEL := Charge, MAX := 10, UNIT := 'kW');`
+`ENERGY : s_fSolar, s_fGrid, s_fBattery, s_fHouse (LEVEL := s_fCharge, MAX := 10, UNIT := 'kW');`
 
 The four powers stand in this order. Positive means: the sun gives, power is bought, the battery is charged, the house consumes. `LEVEL` is the charge of the battery in % and is needed. `MAX` is the highest power, normally 10.
 
@@ -95,7 +95,7 @@ The four powers stand in this order. Positive means: the sun gives, power is bou
 
 ## COOLING
 
-`COOLING : Pump1, Pump2 (CHIP := Chip, COLD := Cold, WARM := Warm, FLOW := Flow, MAX := 1600);`
+`COOLING : s_fPump1, s_fPump2 (CHIP := s_fChip, COLD := s_fCold, WARM := s_fWarm, FLOW := s_fFlow, MAX := 1600);`
 
 The speeds of the two pumps are given in %. `CHIP`, `COLD`, `WARM`, `FLOW` and `MAX` are needed.
 
@@ -113,7 +113,7 @@ The speeds of the two pumps are given in %. `CHIP`, `COLD`, `WARM`, `FLOW` and `
 
 ## AXES
 
-`AXES 'Machine' : X (MIN := 0, MAX := 500, UNIT := 'mm', TARGET := Target);`
+`AXES 'Machine' : s_fbAxisX (MIN := 0, MAX := 500, UNIT := 'mm', TARGET := s_fTarget);`
 
 `MIN` and `MAX` are needed. If there is only one axis, you can also add marks: `TARGET` and `HOME` (number variables) and `POINTS` (a list of numbers, shown as P1, P2 and so on). If two axes move in sync, a beam joins them.
 

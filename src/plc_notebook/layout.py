@@ -18,34 +18,34 @@ class Kind:
 
 
 KINDS = {
-    "BUTTON": Kind("BUTTON 'Start' : StartBtn;", {"COLOR": "color", **_COMMON}, "BOOL"),
-    "SWITCH": Kind("SWITCH 'Power' : PowerOn;", _COMMON, "BOOL"),
-    "LAMP": Kind("LAMP 'Ready' : Ready (COLOR := GREEN);", {"COLOR": "color"}, "BOOL"),
-    "VALUE": Kind("VALUE 'Position' : X.ActualPosition (UNIT := 'mm');", {"UNIT": "text", "DECIMALS": "number"}, "value"),
-    "INPUT": Kind("INPUT 'Velocity' : Speed (MIN := 0, MAX := 500);", {**_SCALE, **_COMMON}, "value"),
-    "SLIDER": Kind("SLIDER 'Override' : Percent (MIN := 0, MAX := 100);", {**_SCALE, **_COMMON}, "number"),
-    "AXES": Kind("AXES 'Machine' : X1, X2 (MIN := 0, MAX := 500);",
+    "BUTTON": Kind("BUTTON 'Start' : i_bStartBtn;", {"COLOR": "color", **_COMMON}, "BOOL"),
+    "SWITCH": Kind("SWITCH 'Power' : i_bPowerOn;", _COMMON, "BOOL"),
+    "LAMP": Kind("LAMP 'Ready' : s_bReady (COLOR := GREEN);", {"COLOR": "color"}, "BOOL"),
+    "VALUE": Kind("VALUE 'Position' : s_fbAxisX.ActualPosition (UNIT := 'mm');", {"UNIT": "text", "DECIMALS": "number"}, "value"),
+    "INPUT": Kind("INPUT 'Velocity' : i_fSpeed (MIN := 0, MAX := 500);", {**_SCALE, **_COMMON}, "value"),
+    "SLIDER": Kind("SLIDER 'Override' : i_fPercent (MIN := 0, MAX := 100);", {**_SCALE, **_COMMON}, "number"),
+    "AXES": Kind("AXES 'Machine' : s_fbAxis1, s_fbAxis2 (MIN := 0, MAX := 500);",
                  {**_SCALE, "TARGET": "signal", "HOME": "signal", "POINTS": "points"}, "AXIS_REF", 4),
-    "STATES": Kind("STATES 'Master' : X1;", {}, "AXIS_REF"),
-    "TREND": Kind("TREND 'Velocity' : X1.ActualVelocity, X2.ActualVelocity (SECONDS := 10);",
+    "STATES": Kind("STATES 'Master' : s_fbAxis1;", {}, "AXIS_REF"),
+    "TREND": Kind("TREND 'Velocity' : s_fbAxis1.ActualVelocity, s_fbAxis2.ActualVelocity (SECONDS := 10);",
                   {**_SCALE, "SECONDS": "number"}, "number", 3),
-    "MOTOR": Kind("MOTOR 'Drive' : Motor (SPEED := Speed, MAX := 100, UNIT := '%');",
+    "MOTOR": Kind("MOTOR 'Drive' : q_bMotor (SPEED := s_fSpeed, MAX := 100, UNIT := '%');",
                   {"SPEED": "signal", "MAX": "number", "UNIT": "text"}, "motor"),
-    "CONVEYOR": Kind("CONVEYOR 'Line' : Motor (POSITION := Bottle, COUNT := Bottles, MAX := 6);",
+    "CONVEYOR": Kind("CONVEYOR 'Line' : q_bMotor (POSITION := s_fBottle, COUNT := s_nBottles, MAX := 6);",
                      {"POSITION": "signal", "COUNT": "signal", "MAX": "number"}, "BOOL"),
-    "RECIPES": Kind("RECIPES 'Product' : Shampoo_500ml, Soap_250ml V2 (ENABLE := Stopped, EDIT := EditMode);", {**_COMMON, "EDIT": "variable"}, "recipe", 12),
-    "MIXER": Kind("MIXER 'Plant' : WaterValve, SoapValve (LEVEL := Level, MAX := 1000, UNIT := 'kg', LABELS := 'Water, Soap', "
-                  "AGITATOR := Speed, TEMPERATURE := Temp, HEATER := Heating, COOLER := Cooling, DRAIN := Drain);",
+    "RECIPES": Kind("RECIPES 'Product' : Shampoo_500ml, Soap_250ml V2 (ENABLE := s_bStopped, EDIT := i_bEditMode);", {**_COMMON, "EDIT": "variable"}, "recipe", 12),
+    "MIXER": Kind("MIXER 'Plant' : q_bWaterValve, q_bSoapValve (LEVEL := s_fLevel, MAX := 1000, UNIT := 'kg', LABELS := 'Water, Soap', "
+                  "AGITATOR := s_fSpeed, TEMPERATURE := s_fTemp, HEATER := q_bHeating, COOLER := q_bCooling, DRAIN := q_bDrain);",
                   {"LEVEL": "signal", "MAX": "number", "UNIT": "text", "LABELS": "text", "AGITATOR": "signal", "TEMPERATURE": "signal",
                    "HEATER": "variable", "COOLER": "variable", "DRAIN": "variable"}, "BOOL", 5),
-    "ENERGY": Kind("ENERGY : Solar, Grid, Battery, House (LEVEL := Charge, MAX := 10, UNIT := 'kW');",
+    "ENERGY": Kind("ENERGY : s_fSolar, s_fGrid, s_fBattery, s_fHouse (LEVEL := s_fCharge, MAX := 10, UNIT := 'kW');",
                    {"LEVEL": "signal", "MAX": "number", "UNIT": "text", "LABELS": "text", "FAILED": "variable"}, "number", 4),
-    "COOLING": Kind("COOLING : Pump1, Pump2 (CHIP := Chip, COLD := Cold, WARM := Warm, FLOW := Flow, MAX := 1600, HOT := 80, "
-                    "FAN := Fan, LOAD := Load, FAULT1 := Fault1, FAULT2 := Fault2);",
+    "COOLING": Kind("COOLING : s_fPump1, s_fPump2 (CHIP := s_fChip, COLD := s_fCold, WARM := s_fWarm, FLOW := s_fFlow, MAX := 1600, HOT := 80, "
+                    "FAN := s_fFan, LOAD := i_fLoad, FAULT1 := s_bFault1, FAULT2 := s_bFault2);",
                     {"CHIP": "signal", "COLD": "signal", "WARM": "signal", "FLOW": "signal", "MAX": "number", "HOT": "number",
                      "FAN": "signal", "LOAD": "signal", "FAULT1": "variable", "FAULT2": "variable"}, "number", 2),
-    "PICKPLACE": Kind("PICKPLACE : X, Z (MIN := 0, MAX := 600, DEPTH := 120, SIZE := 40, PICK := PickX, BOXX := SlotX, "
-                      "BOXZ := SlotZ, GRIPPER := Gripper, HELD := Holding, FEED := Feed, COUNT := InBox);",
+    "PICKPLACE": Kind("PICKPLACE : s_fbAxisX, s_fbAxisZ (MIN := 0, MAX := 600, DEPTH := 120, SIZE := 40, PICK := s_fPickX, BOXX := s_aSlotX, "
+                      "BOXZ := s_aSlotZ, GRIPPER := q_bGripper, HELD := s_bHolding, FEED := s_fFeed, COUNT := s_nInBox);",
                       {**_SCALE, "DEPTH": "number", "SIZE": "number", "PICK": "signal", "BOXX": "points", "BOXZ": "points",
                        "GRIPPER": "variable", "HELD": "variable", "FEED": "signal", "COUNT": "signal"}, "AXIS_REF", 2),
 }

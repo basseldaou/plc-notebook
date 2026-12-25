@@ -2,21 +2,36 @@
 // Running becomes TRUE when the motor has had time to run up.
 FUNCTION_BLOCK FB_MotorStarter
 VAR_INPUT
-    Start     : BOOL;       // Start button
-    Stop      : BOOL;       // Stop button, has priority
-    RunUpTime : TIME;       // Time the motor needs to run up
+    i_bStart     : BOOL;    // Start button
+    i_bStop      : BOOL;    // Stop button, has priority
+    i_tRunUpTime : TIME;    // Time the motor needs to run up
 END_VAR
 VAR_OUTPUT
-    Contactor : BOOL;       // Switches the motor
-    Running   : BOOL;       // Motor is up to speed
+    q_bContactor : BOOL;    // Switches the motor
+    q_bRunning   : BOOL;    // Motor is up to speed
 END_VAR
 VAR
-    latch     : RS;
-    runUp     : TON;
+    s_fbLatch : RS;
+    s_fbRunUp : TON;
+END_VAR
+VAR_TEMP
+    // Local copies of the inputs and outputs
+    t_bStart     : BOOL;
+    t_bStop      : BOOL;
+    t_tRunUpTime : TIME;
+    t_bContactor : BOOL;
 END_VAR
 
-latch(SET := Start, RESET1 := Stop);
-Contactor := latch.Q1;
-runUp(IN := Contactor, PT := RunUpTime);
-Running := runUp.Q;
+// Read the inputs
+t_bStart := i_bStart;
+t_bStop := i_bStop;
+t_tRunUpTime := i_tRunUpTime;
+
+s_fbLatch(SET := t_bStart, RESET1 := t_bStop);
+t_bContactor := s_fbLatch.Q1;
+s_fbRunUp(IN := t_bContactor, PT := t_tRunUpTime);
+
+// Write the outputs
+q_bContactor := t_bContactor;
+q_bRunning := s_fbRunUp.Q;
 END_FUNCTION_BLOCK

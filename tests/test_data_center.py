@@ -12,7 +12,7 @@ sys.path[:0] = [sys.argv[1], sys.argv[2]]
 import browser
 browser.host = lambda text: None
 cells = ["".join(c["source"]) for c in json.load(open(sys.argv[3], encoding="utf-8"))["cells"] if c["cell_type"] == "code"][:3]
-NAMES = ["ServersOn", "Source", "Allowed", "Throttled", "PumpFault1", "hall.ItPower", "hall.Flow", "hall.Cold", "hall.Chip", "power.Grid", "power.Generator", "power.Battery", "power.Charge"]
+NAMES = ["q_bServersOn", "q_eSource", "q_fAllowed", "q_bThrottled", "q_bPumpFault1", "s_fbHall.q_fItPower", "s_fbHall.q_fFlow", "s_fbHall.q_fCold", "s_fbHall.q_fChip", "s_fbPower.q_fGrid", "s_fbPower.q_fGenerator", "s_fbPower.q_fBattery", "s_fbPower.q_fCharge"]
 client = browser.Client("t")
 
 async def main():
@@ -32,15 +32,15 @@ async def main():
     print(json.dumps(out))
 asyncio.run(main())
 """
-RESET = "ResetBtn := TRUE;\nSTEP 2;\nResetBtn := FALSE;"
+RESET = "i_bResetBtn := TRUE;\nSTEP 2;\ni_bResetBtn := FALSE;"
 PLAN = {
     "normal": [("", 60)],
-    "rough": [("Smoothing := FALSE;", 60)],
-    "pump": [("", 40), ("Pump1Breaks := TRUE;", 20), ("Pump1Breaks := FALSE;\n" + RESET, 20)],
-    "pumps": [("", 40), ("Pump1Breaks := TRUE;\nPump2Breaks := TRUE;", 60), ("Pump1Breaks := FALSE;\nPump2Breaks := FALSE;\n" + RESET, 20), (RESET, 30)],
-    "grid": [("", 20), ("GridBreaks := TRUE;", 40), ("GridBreaks := FALSE;", 30)],
-    "dark": [("", 20), ("GridBreaks := TRUE;\nEngineBreaks := TRUE;", 160), ("GridBreaks := FALSE;", 10), (RESET, 10)],
-    "summer": [("Outdoor := 40.0;\nTraining := FALSE;\nLoad := 100.0;", 60), ("Pump1Breaks := TRUE;", 20)],
+    "rough": [("i_bSmoothing := FALSE;", 60)],
+    "pump": [("", 40), ("i_bPump1Breaks := TRUE;", 20), ("i_bPump1Breaks := FALSE;\n" + RESET, 20)],
+    "pumps": [("", 40), ("i_bPump1Breaks := TRUE;\ni_bPump2Breaks := TRUE;", 60), ("i_bPump1Breaks := FALSE;\ni_bPump2Breaks := FALSE;\n" + RESET, 20), (RESET, 30)],
+    "grid": [("", 20), ("i_bGridBreaks := TRUE;", 40), ("i_bGridBreaks := FALSE;", 30)],
+    "dark": [("", 20), ("i_bGridBreaks := TRUE;\ni_bEngineBreaks := TRUE;", 160), ("i_bGridBreaks := FALSE;", 10), (RESET, 10)],
+    "summer": [("i_fOutdoor := 40.0;\ni_bTraining := FALSE;\ni_fLoad := 100.0;", 60), ("i_bPump1Breaks := TRUE;", 20)],
 }
 
 
@@ -69,52 +69,52 @@ class DataCenter(unittest.TestCase):
 
     def test_normal(self):
         rows = self.part("normal", 40)
-        self.assertTrue(all(r["ServersOn"] and not r["Throttled"] and abs(r["hall.Cold"] - 30) < 1.5 and r["hall.Chip"] < 70 for r in rows))
-        self.assertGreater(self.swing(rows, "hall.ItPower"), 500)
-        self.assertLess(self.swing(rows, "power.Grid"), 200)
-        self.assertGreater(self.swing(self.part("rough", 40), "power.Grid"), 500)
+        self.assertTrue(all(r["q_bServersOn"] and not r["q_bThrottled"] and abs(r["s_fbHall.q_fCold"] - 30) < 1.5 and r["s_fbHall.q_fChip"] < 70 for r in rows))
+        self.assertGreater(self.swing(rows, "s_fbHall.q_fItPower"), 500)
+        self.assertLess(self.swing(rows, "s_fbPower.q_fGrid"), 200)
+        self.assertGreater(self.swing(self.part("rough", 40), "s_fbPower.q_fGrid"), 500)
 
     def test_power_balance(self):
         for name, rows in self.runs.items():
             for r in rows:
-                rest = r["power.Grid"] + r["power.Generator"] - r["power.Battery"] - r["hall.ItPower"]
+                rest = r["s_fbPower.q_fGrid"] + r["s_fbPower.q_fGenerator"] - r["s_fbPower.q_fBattery"] - r["s_fbHall.q_fItPower"]
                 self.assertTrue(4.9 < rest < 65.1, (name, rest))                  # pumps and fans
 
     def test_second_pump_takes_over(self):
         rows = self.part("pump", 40, 60)
-        dry = [r["hall.Flow"] < 100 for r in rows]
+        dry = [r["s_fbHall.q_fFlow"] < 100 for r in rows]
         self.assertTrue(0.8 < sum(dry) / 5 < 2.6, sum(dry))
-        self.assertTrue(rows[-1]["PumpFault1"] and rows[-1]["hall.Flow"] > 700)
-        self.assertTrue(all(r["ServersOn"] and r["hall.Chip"] < 80 for r in rows))
-        self.assertFalse(self.runs["pump"][-1]["PumpFault1"])
+        self.assertTrue(rows[-1]["q_bPumpFault1"] and rows[-1]["s_fbHall.q_fFlow"] > 700)
+        self.assertTrue(all(r["q_bServersOn"] and r["s_fbHall.q_fChip"] < 80 for r in rows))
+        self.assertFalse(self.runs["pump"][-1]["q_bPumpFault1"])
 
     def test_no_pump(self):
         rows = self.part("pumps", 40, 100)
-        off = next(k for k, r in enumerate(rows) if not r["ServersOn"]) / 5
+        off = next(k for k, r in enumerate(rows) if not r["q_bServersOn"]) / 5
         self.assertTrue(15 < off < 45, off)
-        self.assertLess(max(r["hall.Chip"] for r in rows), 95.5)
-        self.assertTrue(self.runs["pumps"][-1]["ServersOn"])
+        self.assertLess(max(r["s_fbHall.q_fChip"] for r in rows), 95.5)
+        self.assertTrue(self.runs["pumps"][-1]["q_bServersOn"])
 
     def test_grid_fails(self):
         rows = self.part("grid", 20, 60)
-        first = next(k for k, r in enumerate(rows) if r["power.Generator"] > 1) / 5
+        first = next(k for k, r in enumerate(rows) if r["s_fbPower.q_fGenerator"] > 1) / 5
         self.assertTrue(7 < first < 10, first)
-        self.assertTrue(all(r["ServersOn"] and r["power.Grid"] == 0 and r["power.Charge"] > 50 for r in rows))
-        self.assertGreater(self.runs["grid"][-1]["power.Grid"], 500)
+        self.assertTrue(all(r["q_bServersOn"] and r["s_fbPower.q_fGrid"] == 0 and r["s_fbPower.q_fCharge"] > 50 for r in rows))
+        self.assertGreater(self.runs["grid"][-1]["s_fbPower.q_fGrid"], 500)
 
     def test_grid_and_generator_fail(self):
         rows = self.part("dark", 20, 180)
-        less = next(k for k, r in enumerate(rows) if r["Allowed"] < 11) / 5
+        less = next(k for k, r in enumerate(rows) if r["q_fAllowed"] < 11) / 5
         self.assertTrue(30 < less < 50, less)
-        self.assertFalse(rows[-1]["ServersOn"])
-        self.assertGreater(rows[-1]["power.Charge"], 3)
-        self.assertTrue(self.runs["dark"][-1]["ServersOn"])
+        self.assertFalse(rows[-1]["q_bServersOn"])
+        self.assertGreater(rows[-1]["s_fbPower.q_fCharge"], 3)
+        self.assertTrue(self.runs["dark"][-1]["q_bServersOn"])
 
     def test_hot_day(self):
         before, rows = self.part("summer", 50, 60), self.part("summer", 60)
-        self.assertFalse(any(r["Throttled"] for r in before))
-        self.assertTrue(any(r["Throttled"] for r in rows) and all(r["ServersOn"] for r in rows))
-        self.assertFalse(rows[-1]["Throttled"])
+        self.assertFalse(any(r["q_bThrottled"] for r in before))
+        self.assertTrue(any(r["q_bThrottled"] for r in rows) and all(r["q_bServersOn"] for r in rows))
+        self.assertFalse(rows[-1]["q_bThrottled"])
 
 
 if __name__ == "__main__":

@@ -14,6 +14,7 @@ You need nothing but a browser. Open the [start page](start:), choose a tab, and
 | see something move in one minute | [First steps](first-steps) |
 | understand what a PLC does | [How a PLC works](how-a-plc-works) |
 | write your first own program | [Structured Text](structured-text) |
+| know how to name things and where to switch outputs | [Names, inputs and outputs](names-and-signals) |
 | build a screen with buttons and lamps | [Build a dashboard](dashboard) |
 | find out why a program does not do what you want | [Watch signals](signals) |
 | let axes move | [Motion control](motion) |
@@ -28,7 +29,7 @@ Each step takes about half an hour.
 1. **Look:** operate the examples [Motor](start:motor) and [Conveyor](start:conveyor). [First steps](first-steps) explains the page.
 2. **Understand:** read [How a PLC works](how-a-plc-works) and follow the signals of the conveyor in the [signal viewer](signals#signal-viewer).
 3. **Change:** open [Try it yourself](start:try-it-yourself). Change times and texts.
-4. **Write:** work through [Structured Text](structured-text) and [Timers, counters and more](blocks).
+4. **Write:** work through [Structured Text](structured-text), [Names, inputs and outputs](names-and-signals) and [Timers, counters and more](blocks).
 5. **Operate:** build your own screen with [Build a dashboard](dashboard).
 6. **Go on:** [motion control](motion), [recipes](recipes) or [networks](networks), whatever you need.
 

@@ -9,9 +9,9 @@ Open the example [EtherCAT](start:ethercat): a master and two drives wind paper 
 NETWORK Web : ETHERCAT
   MASTER Winder (CYCLE := T#10ms);
   SLAVE Unwinder (WATCHDOG := T#100ms)
-    Winder.SetSpeed   => Unwinder.SetSpeed;
-    Unwinder.ActSpeed => Winder.UnwindSpeed;
-    ONLINE            => Winder.UnwindOnline;
+    Winder.q_fSetSpeed   => Unwinder.i_fSetSpeed;
+    Unwinder.q_fActSpeed => Winder.i_fUnwindSpeed;
+    ONLINE               => Winder.i_bUnwindOnline;
   END_SLAVE
 END_NETWORK
 ```
