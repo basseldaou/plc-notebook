@@ -28,7 +28,7 @@ python -m plc_notebook install
 ```
 
 Restart JupyterLab and reload its browser page, then choose the kernel **PLC (Structured Text)**.
-Start with `notebooks/01_conveyor.ipynb`, then open `notebooks/02_operator.ipynb` next to it.
+Start with `notebooks/01_conveyor.ipynb`, then open `notebooks/02_operator.ipynb` next to it. `notebooks/23_testing.ipynb` shows how one block tests another one.
 
 To remove it: `python -m plc_notebook uninstall`, then `python -m pip uninstall plc-notebook`.
 

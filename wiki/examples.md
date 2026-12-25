@@ -7,6 +7,7 @@ What each tab shows, how to operate it, and what you can learn from it.
 |---|---|---|
 | [Motor](start:motor) | Start, stop and a speed that follows slowly | Change `0.02` in the program to `0.2`: the motor follows faster |
 | [Try it yourself](start:try-it-yourself) | A staircase light, and room for your own code | Change the time |
+| [Testing](start:testing) | A block tests another one, see [Test a program](testing) | Make a mistake on purpose and watch the tests |
 | [Conveyor](start:conveyor) | A belt fills a box: latch, delay and counter | Let 5 instead of 3 bottles fill the box |
 | [Operator](start:operator) | A second screen for the conveyor | Start the belt here and watch it there |
 | [Interfaces](start:interfaces) | One program works with two kinds of drive | Enter 60 Hz with both drives |

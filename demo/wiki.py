@@ -23,7 +23,7 @@ WIKI = "https://github.com/basseldaou/plc-notebook/wiki"
 PAGES = {
     "Start": ("index", "first-steps", "how-a-plc-works"),
     "Program": ("structured-text", "names-and-signals", "blocks", "functions", "commands"),
-    "Operate and test": ("dashboard", "elements", "signals", "recipes"),
+    "Operate and test": ("dashboard", "elements", "signals", "testing", "recipes"),
     "Motion": ("motion",),
     "Networks": ("networks", "profinet", "ethercat", "canopen", "modbus"),
     "Practice and help": ("examples", "ai-data-center", "messages", "glossary", "jupyterlab"),

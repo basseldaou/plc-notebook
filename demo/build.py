@@ -87,11 +87,13 @@ EXAMPLES = {
                         "This meter is read from the **Modbus TCP** tab. Open that one and move **Sun** or **Consumption**."),
     "21_modbus_battery": ("Battery PLC", "The battery of the Modbus example.",
                           "This battery gets its orders from the **Modbus TCP** tab. Open that one and move **Sun**."),
+    "23_testing": ("Testing", "A block tests another one. The simplest example: a light with one button.",
+                   "All five tests have passed. Press **Push** and test by hand as well. Then make a mistake on purpose: chapter 7 shows how."),
 }
 
 # The rows of tabs at the top of the page.
 GROUPS = {
-    "Start here": ["motor", "sandbox"],
+    "Start here": ["motor", "sandbox", "23_testing"],
     "Machines and plants": ["22_ai_data_center", "01_conveyor", "02_operator", "10_shampoo_plant", "07_motion_pick_and_place", "03_interfaces"],
     "Motion": ["04_motion_single_axis", "08_motion_dashboard", "05_motion_blending", "06_motion_gear_and_cam"],
     "Networks": ["11_profinet_filler", "12_profinet_capper", "13_ethercat_winder", "14_ethercat_unwinder", "15_ethercat_rewinder", "16_canopen_station",
@@ -114,7 +116,7 @@ WIKI = {"motor": "dashboard", "sandbox": "first-steps#change-a-program", "01_con
         "11_profinet_filler": "profinet", "12_profinet_capper": "profinet", "13_ethercat_winder": "ethercat",
         "14_ethercat_unwinder": "ethercat", "15_ethercat_rewinder": "ethercat", "16_canopen_station": "canopen",
         "17_canopen_pump": "canopen", "18_canopen_tank": "canopen", "19_modbus_home": "modbus", "20_modbus_meter": "modbus",
-        "21_modbus_battery": "modbus", "22_ai_data_center": "ai-data-center"}
+        "21_modbus_battery": "modbus", "22_ai_data_center": "ai-data-center", "23_testing": "testing"}
 
 
 def read(path):
@@ -142,6 +144,7 @@ def tab_names(text):
     """The page has tabs where Jupyter has files, and shows the dashboard at the top."""
     text = text.replace("**Run all cells** (*Run > Run All Cells*), then operate the machine in the dashboard at the end. It is",
                         "Operate the machine in the dashboard. It is")
+    text = text.replace("**Run all cells** (*Run > Run All Cells*), then look at the dashboard at the end", "Look at the dashboard at the top")
     text = re.sub(r"Run (`\d\d_\w+\.ipynb`) first and leave it open\. ", r"\1 is already running. ", text)
     text = re.sub(r"Run (`\d\d_\w+\.ipynb` and `\d\d_\w+\.ipynb`) first and leave them open\. ", r"\1 are already running. ", text)
     text = text.replace("**Run all cells** here, then press", "Press").replace("**Run all cells** (*Run > Run All Cells*) and leave this notebook open. Then open", "Its partner is the tab")

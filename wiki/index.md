@@ -17,6 +17,7 @@ You need nothing but a browser. Open the [start page](start:), choose a tab, and
 | know how to name things and where to switch outputs | [Names, inputs and outputs](names-and-signals) |
 | build a screen with buttons and lamps | [Build a dashboard](dashboard) |
 | find out why a program does not do what you want | [Watch signals](signals) |
+| test whether a program is right | [Test a program](testing) |
 | let axes move | [Motion control](motion) |
 | see how an AI Data Center is cooled and supplied | [AI Data Center](ai-data-center) |
 | let two PLCs talk to each other | [Networks](networks) |
@@ -31,6 +32,7 @@ Each step takes about half an hour.
 3. **Change:** open [Try it yourself](start:try-it-yourself). Change times and texts.
 4. **Write:** work through [Structured Text](structured-text), [Names, inputs and outputs](names-and-signals) and [Timers, counters and more](blocks).
 5. **Operate:** build your own screen with [Build a dashboard](dashboard).
-6. **Go on:** [motion control](motion), [recipes](recipes) or [networks](networks), whatever you need.
+6. **Test:** let a program test your block, as in [Test a program](testing).
+7. **Go on:** [motion control](motion), [recipes](recipes) or [networks](networks), whatever you need.
 
 [Practice tasks](examples#practice-tasks) with solutions are on the page about the examples.
