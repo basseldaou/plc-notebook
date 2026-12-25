@@ -123,6 +123,85 @@ END_PROGRAM
 - The block reads its inputs first and writes each output once at the end. In between it works only with `s_` and `t_` variables. [Names, inputs and outputs](names-and-signals) tells you why.
 - `VAR_IN_OUT` (`iq_`) hands over a variable that the block may change directly.
 
+## Build on an existing block
+
+You need a block that can do the same as another one and a little more? Do not copy it. Write `EXTENDS`, and the new block has everything that the old one has:
+
+```st new
+FUNCTION_BLOCK FB_Motor
+VAR_INPUT
+    i_bStart : BOOL;
+    i_bStop  : BOOL;
+END_VAR
+VAR_OUTPUT
+    q_bRun : BOOL;
+END_VAR
+VAR
+    s_bRun : BOOL;
+END_VAR
+VAR_TEMP
+    // Local copies of the inputs
+    t_bStart : BOOL;
+    t_bStop  : BOOL;
+END_VAR
+
+// Read the inputs
+t_bStart := i_bStart;
+t_bStop := i_bStop;
+
+s_bRun := (t_bStart OR s_bRun) AND NOT t_bStop;
+
+// Write the outputs
+q_bRun := s_bRun;
+END_FUNCTION_BLOCK
+
+FUNCTION_BLOCK FB_CountedMotor EXTENDS FB_Motor
+VAR_OUTPUT
+    q_nStarts : DINT;
+END_VAR
+VAR
+    s_fbStarted : R_TRIG;
+    s_nStarts   : DINT;
+END_VAR
+
+SUPER^();                      // everything that FB_Motor does
+s_fbStarted(CLK := s_bRun);    // s_bRun comes from FB_Motor
+IF s_fbStarted.Q THEN
+    s_nStarts := s_nStarts + 1;
+END_IF
+
+// Write the outputs
+q_nStarts := s_nStarts;
+END_FUNCTION_BLOCK
+
+PROGRAM PLC_PRG
+VAR_INPUT
+    i_bStart, i_bStop : BOOL;
+END_VAR
+VAR
+    s_fbPump : FB_CountedMotor;
+END_VAR
+VAR_TEMP
+    // Local copies of the inputs
+    t_bStart : BOOL;
+    t_bStop  : BOOL;
+END_VAR
+
+// Read the inputs
+t_bStart := i_bStart;
+t_bStop := i_bStop;
+
+s_fbPump(i_bStart := t_bStart, i_bStop := t_bStop);
+END_PROGRAM
+```
+
+- `SUPER^();` runs the code of the old block. Without this line it does not run.
+- A [method](#interfaces-methods-and-properties) of the old block can be replaced: write one with the same name, inputs and type. `SUPER^.Name()` still calls the old one, `THIS^.Name()` the one of this block.
+- The new block can also use all variables of the old one. Do not declare a variable with the same name again. Only a `VAR_TEMP` may have the same name: then the new block works with its own.
+- A block can extend only one other block.
+- `FUNCTION_BLOCK ABSTRACT` is only a pattern for other blocks. `FUNCTION_BLOCK FINAL` cannot be extended.
+- The ready-made blocks such as `TON` cannot be extended. Declare them as a variable.
+
 ## Write your own function
 
 A **function** has no memory. It calculates one result from its inputs:

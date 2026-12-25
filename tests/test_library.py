@@ -6,7 +6,7 @@ import helpers  # noqa: F401
 from plc_notebook.blocks import UserLibrary, uses_line
 from plc_notebook.catalog import STATEMENTS, catalog
 from plc_notebook.engine import VirtualPLC, compile_st, lex
-from plc_notebook.engine.library import BUILTINS, OPERATORS, STD_FBS
+from plc_notebook.engine.library import BUILTINS, OPERATORS, STD_FBS, TYPED_COUNTERS
 from plc_notebook.librarian import _NO_CODE, Librarian, from_js, to_js
 from plc_notebook.project import CellError, Project, split_cell
 
@@ -202,7 +202,7 @@ class Catalog(unittest.TestCase):
     def test_complete_and_every_example_runs(self):
         blocks = [b for part in catalog().values() for b in part]
         names = {b["name"].upper() for b in blocks}
-        self.assertEqual(names - {"INT_TO_REAL"}, set(STD_FBS) | set(BUILTINS) - set(OPERATORS))
+        self.assertEqual(names - {"INT_TO_REAL"}, set(STD_FBS) - set(TYPED_COUNTERS) | set(BUILTINS) - set(OPERATORS))
         for b in blocks:
             with self.subTest(b["name"]):
                 plc = VirtualPLC(b["example"], verbose=False)

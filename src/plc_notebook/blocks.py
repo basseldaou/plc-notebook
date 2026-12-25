@@ -11,7 +11,7 @@ from pathlib import Path
 from .engine import STError, lex, parse_st
 from .engine.library import BUILTINS, PRIM_ALL, STD_FBS
 from .engine.motion import ENUMS
-from .engine.parser import RESERVED
+from .engine.parser import MODIFIERS, RESERVED
 from .project import CellError, Chunk, Project, split_cell
 
 FOLDER = "plc-library"
@@ -49,7 +49,10 @@ def units(source):
             first = toks[head].pragmas[0][1] if toks[head].pragmas else toks[head].pos
             line_end = source.find("\n", start, first)
             start = first if line_end < 0 else line_end + 1
-        name = "" if c.kind in ("VAR_GLOBAL", "CONFIGURATION") else toks[head + 1].text
+        head += 1
+        while toks[head].u in MODIFIERS and toks[head + 1].kind == "id" and toks[head + 1].u not in RESERVED:
+            head += 1                                # FUNCTION_BLOCK ABSTRACT FB_Drive
+        name = "" if c.kind in ("VAR_GLOBAL", "CONFIGURATION") else toks[head].text
         out.append((c.kind, name, source[start:toks[i].pos + len(end)].strip()))
     return out
 

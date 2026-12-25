@@ -500,7 +500,8 @@ The wiki explains [why](https://github.com/basseldaou/plc-notebook/wiki/Names-in
 
 - Soft real time: for simulation and testing, not for controlling a real machine.
 - Several tasks run one after the other in the order of their `PRIORITY` (0 comes first). A running task is not interrupted.
-- Not supported: pointers and references, inheritance (`EXTENDS`), `THIS` and `SUPER`, ladder and function block diagrams.
+- Not supported: pointers and references (except `THIS^` and `SUPER^`), ladder and function block diagrams.
+- `WSTRING` and `STRING` are the same type. `TIME` has a resolution of 1 ms.
 
 ## Tests
 

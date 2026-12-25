@@ -50,9 +50,9 @@ _TOKEN_RE = re.compile(r"""
  | (?P<based>(?:2|8|16)\#[0-9A-Fa-f_]+)
  | (?P<real>\d[\d_]*\.\d[\d_]*(?:[eE][+-]?\d+)?|\d[\d_]*[eE][+-]?\d+)
  | (?P<int>\d[\d_]*)
- | (?P<str>'(?:\$.|[^'$\n])*')
+ | (?P<str>'(?:\$.|''|[^'$\n])*'|"(?:\$.|""|[^"$\n])*")
  | (?P<id>[A-Za-z_][A-Za-z0-9_]*)
- | (?P<op>:=|=>|<>|<=|>=|\*\*|\.\.|[-+*/=<>(),;:.\[\]&\#])
+ | (?P<op>:=|=>|<>|<=|>=|\*\*|\.\.|[-+*/=<>(),;:.\[\]&\#^])
 """, re.X | re.S | re.I)
 
 _ESC = {"N": "\n", "n": "\n", "R": "\r", "r": "\r", "T": "\t", "t": "\t",
@@ -80,9 +80,13 @@ def parse_time_literal(text):
     return sign * int(round(total))
 
 
-def unescape(text):
-    """The characters behind the $ codes of a string literal; $41 is the character with the hexadecimal code 41."""
-    return re.sub(r"\$([0-9A-Fa-f]{2}|.)", lambda m: chr(int(m[1], 16)) if len(m[1]) == 2 else _ESC.get(m[1], m[1]), text)
+def unescape(literal):
+    """The characters of a string literal, 'STRING' or "WSTRING". $41 (in a WSTRING $0041) is the character with that
+    hexadecimal code; the quotation mark itself is written with a $ or twice."""
+    quote, digits = literal[0], 4 if literal[0] == '"' else 2
+    return re.sub(rf"\$([0-9A-Fa-f]{{{digits}}}|.)|{quote}{quote}",
+                  lambda m: quote if m[1] is None else chr(int(m[1], 16)) if len(m[1]) == digits else _ESC.get(m[1], m[1]),
+                  literal[1:-1])
 
 
 def parse_date_literal(text):
@@ -140,7 +144,7 @@ def lex(src):
         elif kind == "real":
             toks.append(Tok("real", text, line, col, float(text.replace("_", ""))))
         elif kind == "str":
-            toks.append(Tok("str", text, line, col, unescape(text[1:-1])))
+            toks.append(Tok("str", text, line, col, unescape(text)))
         elif kind == "addr":
             toks.append(Tok("addr", text, line, col, text.upper()))
         else:
@@ -172,14 +176,15 @@ RESERVED = set("""IF THEN ELSIF ELSE END_IF CASE OF END_CASE FOR TO BY DO END_FO
 REPEAT UNTIL END_REPEAT EXIT CONTINUE RETURN VAR VAR_INPUT VAR_OUTPUT VAR_IN_OUT VAR_TEMP VAR_GLOBAL
 VAR_STAT VAR_EXTERNAL END_VAR PROGRAM END_PROGRAM FUNCTION END_FUNCTION FUNCTION_BLOCK END_FUNCTION_BLOCK TYPE
 END_TYPE AND OR XOR NOT MOD ARRAY AT STRUCT END_STRUCT
-INTERFACE END_INTERFACE IMPLEMENTS EXTENDS METHOD END_METHOD PROPERTY END_PROPERTY END_GET END_SET""".split())
+INTERFACE END_INTERFACE IMPLEMENTS EXTENDS METHOD END_METHOD PROPERTY END_PROPERTY END_GET END_SET THIS SUPER""".split())
 
 ACCESS = ("PUBLIC", "PRIVATE", "PROTECTED", "INTERNAL")
+MODIFIERS = ACCESS + ("ABSTRACT", "FINAL", "OVERRIDE")          # these are also allowed as names
 
 VAR_SECTIONS = {"VAR": "local", "VAR_INPUT": "input", "VAR_OUTPUT": "output", "VAR_IN_OUT": "inout",
                 "VAR_TEMP": "local", "VAR_GLOBAL": "global", "VAR_STAT": "local", "VAR_EXTERNAL": "external"}
 
-TYPE_NAMES = {"TIME_OF_DAY": "TOD", "DATE_AND_TIME": "DT"}      # long name -> name used from here on
+TYPE_NAMES = {"TIME_OF_DAY": "TOD", "DATE_AND_TIME": "DT", "WSTRING": "STRING"}      # long name -> name used from here on
 
 
 # ════════════════════════════════════════════════════════════════════════════
@@ -273,6 +278,8 @@ class Parser:
                     self.err(f"STRUCT '{name.text}' has no elements", name)
                 unit["types"].append(Node("struct", name.line, name=name.u, text=name.text, fields=fields))
                 continue
+            if self.peek().kind == "id" and self.peek(1).text == "(" and self.peek(2).kind == "id":
+                self.next()                          # Color : INT (Red, Green); is the same as Color : (Red, Green) INT;
             if not self.is_op("("):                  # another name for a type: Percent : INT (0..100);
                 ty = self.parse_type()
                 init = self.parse_init() if self.accept_op(":=") else None
@@ -437,14 +444,20 @@ class Parser:
     def parse_pou(self):
         kw = self.next()
         kind = kw.u
+        words = self.modifiers(ACCESS + (("ABSTRACT", "FINAL") if kind == "FUNCTION_BLOCK" else ()))
         name = self.ident()
-        ret = None
+        ret = base = None
         if kind == "FUNCTION":
             self.expect_op(":")
             ret = self.parse_type()
         implements = []
         if self.is_kw("EXTENDS"):
-            self.err("EXTENDS (inheritance) is not supported")
+            if kind != "FUNCTION_BLOCK":
+                self.err("Only a FUNCTION_BLOCK or an INTERFACE can extend another one")
+            self.next()
+            base = self.ident()
+            if self.is_op(","):
+                self.err("A FUNCTION_BLOCK can extend only one other block. It can implement several interfaces")
         if self.is_kw("IMPLEMENTS"):
             if kind != "FUNCTION_BLOCK":
                 self.err("Only a FUNCTION_BLOCK can implement an interface")
@@ -460,7 +473,18 @@ class Parser:
         members += self.parse_members(kind)
         self.expect_kw(end)
         return Node("pou", kw.line, kind=kind, name=name.u, text=name.text, ret=ret,
-                    decls=decls, body=body, members=members, implements=implements)
+                    decls=decls, body=body, members=members, implements=implements, base=base,
+                    abstract="ABSTRACT" in words, final="FINAL" in words)
+
+    def modifiers(self, allowed):
+        """PUBLIC, ABSTRACT, ... in front of a name, in any order"""
+        words = []
+        while self.is_kw(*allowed) and self.peek(1).kind == "id" and self.peek(1).u not in RESERVED:
+            t = self.next()
+            if t.u in words or t.u in ACCESS and any(w in ACCESS for w in words) or {t.u, *words} >= {"ABSTRACT", "FINAL"}:
+                self.err(f"'{t.text}' does not fit to {' '.join(words)}", t)
+            words.append(t.u)
+        return words
 
     def parse_locals(self):
         decls = []
@@ -472,13 +496,16 @@ class Parser:
     def parse_interface(self):
         line = self.next().line
         name = self.ident()
-        if self.is_kw("EXTENDS"):
-            self.err("EXTENDS (inheritance) is not supported")
+        bases = []
+        if self.accept_kw("EXTENDS"):
+            bases.append(self.ident())
+            while self.accept_op(","):
+                bases.append(self.ident())
         members = self.parse_members("INTERFACE")
         if not self.is_kw("END_INTERFACE"):
             self.err(f"Expected METHOD, PROPERTY or END_INTERFACE but found '{self.peek().text}'")
         self.next()
-        return Node("interface", line, name=name.u, text=name.text, members=members)
+        return Node("interface", line, name=name.u, text=name.text, members=members, bases=bases)
 
     def parse_members(self, owner):
         out = []
@@ -486,13 +513,15 @@ class Parser:
             if owner not in ("FUNCTION_BLOCK", "INTERFACE"):
                 self.err(f"A {owner} cannot have a {self.peek().u}. Use a FUNCTION_BLOCK")
             is_method = self.next().u == "METHOD"
-            access = "PUBLIC"
-            if self.is_kw(*ACCESS) and self.peek(1).kind == "id":
-                tok = self.next()
-                access = tok.u
-                if owner == "INTERFACE" and access != "PUBLIC":
-                    self.err("Interface members are always PUBLIC", tok)
-            out.append((self.parse_method if is_method else self.parse_property)(access, owner == "INTERFACE"))
+            tok = self.peek()
+            words = self.modifiers(MODIFIERS)
+            access = next((w for w in words if w in ACCESS), "PUBLIC")
+            if owner == "INTERFACE" and set(words) - {"PUBLIC"}:
+                self.err("Interface members are always PUBLIC", tok)
+            m = (self.parse_method if is_method else self.parse_property)(
+                access, "INTERFACE" if owner == "INTERFACE" else "ABSTRACT" if "ABSTRACT" in words else None)
+            m.abstract, m.final, m.override = "ABSTRACT" in words, "FINAL" in words, "OVERRIDE" in words
+            out.append(m)
         return out
 
     def parse_method(self, access, signature):
@@ -501,7 +530,8 @@ class Parser:
         decls = self.parse_locals()
         body = self.parse_statements(lambda: self.is_kw("END_METHOD") or signature)
         if signature and not self.is_kw("END_METHOD"):
-            self.err("A METHOD in an INTERFACE has no code. Write the code in the FUNCTION_BLOCK")
+            self.err("A METHOD in an INTERFACE has no code. Write the code in the FUNCTION_BLOCK" if signature != "ABSTRACT" else
+                     "An ABSTRACT method has no code. Write the code in the blocks that extend this one")
         self.expect_kw("END_METHOD")
         return Node("method", name.line, name=name.u, text=name.text, access=access, ret=ret, decls=decls, body=body)
 
@@ -518,7 +548,8 @@ class Parser:
             decls = self.parse_locals()
             body = self.parse_statements(lambda: self.is_kw(end) or signature)
             if signature and not self.is_kw(end):
-                self.err("A PROPERTY in an INTERFACE has no code. Write the code in the FUNCTION_BLOCK")
+                self.err("A PROPERTY in an INTERFACE has no code. Write the code in the FUNCTION_BLOCK" if signature != "ABSTRACT" else
+                         "An ABSTRACT property has no code. Write the code in the blocks that extend this one")
             self.expect_kw(end)
             setattr(node, part, Node("accessor", tok.line, decls=decls, body=body))
         if node.get is None and node.set is None:
@@ -568,7 +599,7 @@ class Parser:
         if u in ("EXIT", "CONTINUE", "RETURN"):
             self.next(); self.expect_op(";")
             return Node(u.lower(), t.line)
-        if u in RESERVED:
+        if u in RESERVED and u not in ("THIS", "SUPER"):
             self.err(f"Unexpected keyword '{t.text}'")
         # assignment or call
         des = self.parse_designator()
@@ -666,8 +697,13 @@ class Parser:
 
     # ── expressions ──────────────────────────────────────────────────────
     def parse_designator(self):
-        t = self.ident()
-        node = Node("var", t.line, name=t.u, text=t.text, col=t.col)
+        if self.is_kw("THIS", "SUPER"):                    # THIS^.nValue; without ^ in the third edition of the standard
+            t = self.next()
+            self.accept_op("^")
+            node = Node("self", t.line, base=t.u == "SUPER", text=t.text, col=t.col)
+        else:
+            t = self.ident()
+            node = Node("var", t.line, name=t.u, text=t.text, col=t.col)
         while True:
             if self.accept_op("."):
                 m = self.ident()
@@ -793,7 +829,7 @@ class Parser:
         if t.kind == "id":
             if t.u in ("TRUE", "FALSE"):
                 self.next(); return Node("bool", t.line, val=(t.u == "TRUE"))
-            if t.u in RESERVED:
+            if t.u in RESERVED and t.u not in ("THIS", "SUPER"):
                 self.err(f"Unexpected keyword '{t.text}' in expression")
             des = self.parse_designator()
             if self.accept_op("("):

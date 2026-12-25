@@ -119,6 +119,9 @@ class PlcKernel(IPythonKernel):
         if program() == before and all(c.recipe or c.network for c in chunks):
             return self._tell_others(chunks)         # the program is the same as before
         source, origins, cfg = self.project.build()
+        for where, text in self.project.warnings:    # only for the cell that was run
+            if where == label:
+                self._print(f"Warning: {text}")
         if not self.project.has_program():
             self._print("OK. Waiting for a PROGRAM before a PLC can be started.")
             return self._tell_others(chunks)

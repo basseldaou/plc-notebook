@@ -71,6 +71,18 @@ class KernelTest(unittest.TestCase):
     def tearDownClass(cls):
         stop_runtime()
 
+    def test_warning_only_below_the_cell_with_the_reason(self):
+        a = Notebook()
+        self.addCleanup(a.close)
+        status, text, _ = a.run("FUNCTION_BLOCK FB_Bad\nVAR_INPUT\n    i_nA : INT;\nEND_VAR\ni_nA := 1;\nEND_FUNCTION_BLOCK")
+        self.assertEqual(status, "ok", text)
+        self.assertIn("Warning: line 5: The input 'i_nA' is overwritten here", text)
+        self.assertIn("    i_nA := 1;", text)
+        status, text, _ = a.run("CONFIGURATION C\nRESOURCE Warned ON VirtualPLC\nTASK T (INTERVAL := T#10ms, PRIORITY := 1);\nPROGRAM M WITH T : PLC_PRG;\n"
+                                "END_RESOURCE\nEND_CONFIGURATION\nPROGRAM PLC_PRG\nVAR\n    s_fbBad : FB_Bad;\nEND_VAR\ns_fbBad();\nEND_PROGRAM")
+        self.assertEqual(status, "ok", text)
+        self.assertNotIn("Warning", text)
+
     def test_two_notebooks(self):
         a, b = Notebook(), Notebook()
         self.addCleanup(a.close)
@@ -215,7 +227,10 @@ class KernelTest(unittest.TestCase):
                 nbformat.validate(nb)
                 km = KernelManager(kernel_name="plc-st",
                                    kernel_spec_manager=KernelSpecManager(kernel_dirs=[_specs.name]))
-                NotebookClient(nb, km=km, timeout=40, resources={"metadata": {"path": str(path.parent)}}).execute()
+                try:
+                    NotebookClient(nb, km=km, timeout=40, resources={"metadata": {"path": str(path.parent)}}).execute()
+                finally:                             # its PLC goes on, but another notebook may take over the name
+                    km.shutdown_kernel(now=True)
                 shown = "\n".join(o["data"].get("text/plain", "") for c in nb.cells for o in c.get("outputs", [])
                                   if o["output_type"] == "display_data")
                 if path.name.startswith("01"):

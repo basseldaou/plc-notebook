@@ -164,7 +164,7 @@ class Interfaces(unittest.TestCase):
         for text, message in (("PROGRAM P\nMETHOD M\nEND_METHOD\nEND_PROGRAM", "Use a FUNCTION_BLOCK"),
                               ("INTERFACE I\nMETHOD M\nx := 1;\nEND_METHOD\nEND_INTERFACE", "line 3: .*no code"),
                               ("INTERFACE I\nPROPERTY P : INT\nEND_PROPERTY\nEND_INTERFACE", "needs GET"),
-                              ("FUNCTION_BLOCK F EXTENDS G\nEND_FUNCTION_BLOCK", "not supported")):
+                              ("PROGRAM P EXTENDS G\nEND_PROGRAM", "can extend another one")):
             with self.subTest(text), self.assertRaisesRegex(CellError, message):
                 split_cell(text)
 

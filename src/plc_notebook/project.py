@@ -205,6 +205,7 @@ class Project:
         self.default_name = default_name
         self.library = library          # blocks.UserLibrary
         self.chunks = []
+        self.warnings = []              # of the last build: (label of the cell, text)
 
     def update(self, new, cell_id, label):
         """Replace what this cell declared before. Returns names taken over from other cells."""
@@ -283,6 +284,10 @@ class Project:
         checked = source if self.has_program() else source + "PROGRAM PLC_PRG\nEND_PROGRAM\n"
         try:
             info = compile_st(checked)
+            self.warnings = []
+            for line, msg in info["warnings"]:
+                label, cell_line = locate(origins, line)
+                self.warnings.append((label, _format(line, 0, msg, checked).replace(f"line {line}:", f"line {cell_line}:", 1)))
         except STCompileError as e:
             msgs = []
             for line, col, _code, msg in e.errors:

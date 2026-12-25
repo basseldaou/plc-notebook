@@ -20,7 +20,8 @@ BLOCKS = {
                "i_bFault : BOOL; q_bLamp : BOOL; s_fbFlash : BLINK; t_bFault : BOOL; | "
                "t_bFault := i_bFault;\ns_fbFlash(ENABLE := t_bFault, TIMELOW := T#500ms, TIMEHIGH := T#500ms);\n"
                "q_bLamp := s_fbFlash.OUT AND t_bFault;"),
-    "CTU": ("Counters", "Counts up by 1 at every rising edge of CU. Q is TRUE while CV is at or above PV.",
+    "CTU": ("Counters", "Counts up by 1 at every rising edge of CU. Q is TRUE while CV is at or above PV. For numbers above 32767 there "
+               "is CTU_DINT; CTD_DINT and CTUD_DINT work the same way.",
                "i_bPart : BOOL; i_bClear : BOOL; q_bFull : BOOL; s_fbParts : CTU; t_bPart : BOOL; t_bClear : BOOL; | "
                "t_bPart := i_bPart;\nt_bClear := i_bClear;\ns_fbParts(CU := t_bPart, RESET := t_bClear, PV := 10);\n"
                "q_bFull := s_fbParts.Q;"),

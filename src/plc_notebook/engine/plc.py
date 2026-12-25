@@ -147,6 +147,7 @@ class VirtualPLC:
                 raise KeyError(f"Bad variable path '{path}'")
             attr, places = pyname(m.group(1).upper()), [int(x) for x in re.findall(r"-?\d+", m.group(2))]
             idx = places[0] if places else None
+            attr = getattr(cur, "_alias", {}).get(attr, attr)
             if i == 0 and not hasattr(cur, attr):
                 cur = self.G
             if not hasattr(cur, attr) and type(cur).__name__[3:] in PIN_ALIASES:

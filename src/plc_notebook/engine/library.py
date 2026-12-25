@@ -1,6 +1,7 @@
 """Data types, arithmetic helpers, built-in functions and standard function blocks."""
 import datetime
 import math
+import re
 import struct
 
 # ════════════════════════════════════════════════════════════════════════════
@@ -260,6 +261,12 @@ def fmt_value(v, ts="", enums=None):
     return str(v)
 
 
+def _number(text):
+    """The number at the beginning of a text, as in CODESYS: '12 kg' is 12, a text without a number is 0."""
+    m = re.match(r"\s*([+-]?\d+)(\.\d*)?([eE][+-]?\d+)?", text)
+    return 0 if not m else float(m[0]) if m[2] or m[3] else int(m[1])
+
+
 # ── type conversion  (X_TO_Y, TO_Y) ─────────────────────────────────────────
 def _conv(src, tgt, x):
     if src in ("DATE", "DT") and tgt in PRIM_INT and src != tgt:
@@ -271,15 +278,11 @@ def _conv(src, tgt, x):
             return int(x) * 1000 // (86_400_000 if tgt == "DATE" else 1) * (86_400_000 if tgt == "DATE" else 1)
         x = int(x)
         return x - x % 86_400_000 if tgt == "DATE" else x % 86_400_000 if tgt == "TOD" else x
+    if isinstance(x, str) and (tgt in PRIM_INT or tgt in ("REAL", "LREAL")):
+        x = _number(x)
     if tgt in PRIM_INT:
-        if isinstance(x, str):
-            try: x = float(x.strip())
-            except ValueError: x = 0
         return globals()[f"_cv_{tgt}"](x)
     if tgt in ("REAL", "LREAL"):
-        if isinstance(x, str):
-            try: x = float(x.strip())
-            except ValueError: x = 0.0
         return _f32(float(x)) if tgt == "REAL" else float(x)
     if tgt == "BOOL":
         return x.strip().upper() in ("TRUE", "1") if isinstance(x, str) else bool(x)
@@ -406,9 +409,16 @@ STD_FBS = {
 }
 
 
+# Counters for other types: CTU_DINT counts like CTU, but with DINT
+TYPED_COUNTERS = {f"{c}_{t}": (c, t) for c in ("CTU", "CTD", "CTUD") for t in ("DINT", "LINT", "UDINT", "ULINT")}
+STD_FBS |= {n: {k: [(p, t if p in ("PV", "CV") else pt) for p, pt in STD_FBS[c][k]] for k in ("inputs", "outputs")}
+            for n, (c, t) in TYPED_COUNTERS.items()}
+
+
 # Pin names of the standard that differ from those of CODESYS: both can be used.
 PIN_ALIASES = {"CTU": {"R": "RESET"}, "CTD": {"LD": "LOAD"}, "CTUD": {"R": "RESET", "LD": "LOAD"},
                "SR": {"S1": "SET1", "R": "RESET"}, "RS": {"S": "SET", "R1": "RESET1"}}
+PIN_ALIASES |= {n: PIN_ALIASES[c] for n, (c, _) in TYPED_COUNTERS.items()}
 
 
 WHOLE = ("FB:", "ITF:", "ARRAY", "ST:")          # type strings of variables that have no single value
@@ -500,6 +510,8 @@ class FB_TP(_FB):
 
 
 class FB_CTU(_FB):
+    _low, _high = PRIM_INT["INT"]
+
     def __init__(self, rt):
         self._rt = rt; self.v_cu = False; self.v_reset = False; self.v_pv = 0; self.v_q = False; self.v_cv = 0
         self._prev = False
@@ -507,13 +519,15 @@ class FB_CTU(_FB):
     def _body(self):
         if self.v_reset:
             self.v_cv = 0
-        elif self.v_cu and not self._prev and self.v_cv < 32767:
+        elif self.v_cu and not self._prev and self.v_cv < self._high:
             self.v_cv += 1
         self._prev = self.v_cu
         self.v_q = self.v_cv >= self.v_pv
 
 
 class FB_CTD(_FB):
+    _low, _high = PRIM_INT["INT"]
+
     def __init__(self, rt):
         self._rt = rt; self.v_cd = False; self.v_load = False; self.v_pv = 0; self.v_q = False; self.v_cv = 0
         self._prev = False
@@ -521,13 +535,15 @@ class FB_CTD(_FB):
     def _body(self):
         if self.v_load:
             self.v_cv = self.v_pv
-        elif self.v_cd and not self._prev and self.v_cv > -32768:
+        elif self.v_cd and not self._prev and self.v_cv > self._low:
             self.v_cv -= 1
         self._prev = self.v_cd
         self.v_q = self.v_cv <= 0
 
 
 class FB_CTUD(_FB):
+    _low, _high = PRIM_INT["INT"]
+
     def __init__(self, rt):
         self._rt = rt; self.v_cu = self.v_cd = self.v_reset = self.v_load = False; self.v_pv = 0
         self.v_qu = self.v_qd = False; self.v_cv = 0; self._pu = self._pd = False
@@ -539,9 +555,9 @@ class FB_CTUD(_FB):
             self.v_cv = self.v_pv
         else:
             up, down = self.v_cu and not self._pu, self.v_cd and not self._pd
-            if up and not down and self.v_cv < 32767:            # both at once cancel each other
+            if up and not down and self.v_cv < self._high:       # both at once cancel each other
                 self.v_cv += 1
-            elif down and not up and self.v_cv > -32768:
+            elif down and not up and self.v_cv > self._low:
                 self.v_cv -= 1
         self._pu, self._pd = self.v_cu, self.v_cd
         self.v_qu, self.v_qd = self.v_cv >= self.v_pv, self.v_cv <= 0
@@ -617,6 +633,9 @@ def register(name, sig, cls):
     cls._types = {pyname(n): type_string(t) for n, t in both}
     cls._names = {pyname(n): n for n, _ in both}
 
+
+for _name, (_c, _t) in TYPED_COUNTERS.items():
+    globals()[f"FB_{_name}"] = type(f"FB_{_name}", (globals()[f"FB_{_c}"],), dict(zip(("_low", "_high"), PRIM_INT[_t])))
 
 for _name, _sig in list(STD_FBS.items()):
     register(_name, _sig, globals()[f"FB_{_name}"])

@@ -9,7 +9,7 @@ from .blocks import KINDS, UserLibrary, units, uses_line, words
 from .catalog import STATEMENTS, catalog
 from .engine import STError, lex
 from .engine.library import BUILTINS, PRIM_ALL, PRIM_INT, STD_FBS
-from .engine.parser import ACCESS, RESERVED, VAR_SECTIONS
+from .engine.parser import MODIFIERS, RESERVED, VAR_SECTIONS
 from .project import CellError, split_cell
 from .recipe_book import FOLDER as RECIPE_FOLDER, RecipeBook
 from .recipes import recipe_text
@@ -76,7 +76,13 @@ class Pou:
         self.vars = []                               # [(name, type)]
         i = first + 1
         if self.head.u not in ("GET", "SET"):        # these have no name
-            i += 2 if toks[i].u in ACCESS and toks[i + 1].kind == "id" else 1
+            while toks[i].u in MODIFIERS and toks[i + 1].kind == "id" and toks[i + 1].u not in RESERVED:
+                i += 1
+            i += 1
+        if toks[i].u == "EXTENDS":
+            i += 2
+            while toks[i].text == ",":
+                i += 2
         if toks[i].u == "IMPLEMENTS":
             i += 2
             while toks[i].text == ",":

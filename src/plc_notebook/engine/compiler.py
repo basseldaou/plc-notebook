@@ -108,6 +108,8 @@ class Scope:
         self.kind, self.name, self.syms = kind, name, syms or {}
         self.fb = fb                    # function block whose methods and properties are visible by name
         self.outer = outer or {}        # inside a method: the variables of its function block
+        self.setter = None              # inside SET: the name that holds the new value
+        self.owner = fb or name         # whose code this is
         self.result = ""                # inside a function or method: code of the value it returns
 
 
@@ -125,10 +127,18 @@ class Compiler:
         self.prog_names, self.fb_names = [], set(STD_FBS)
         self.types, self.structs = {}, {}           # names from TYPE that are no enumerations: node; elements
         self.resolving = []
+        self.warnings, self.said = [], set()       # (line, text)
+        self.nodes, self.abstract, self.is_base = {}, set(), set()      # function blocks of the user; names
 
     # ── infrastructure ───────────────────────────────────────────────────
     def err(self, msg, line=0, col=0, code="C0018"):
         self.errors.append((line, col, code, msg))
+
+    def warn(self, msg, line, once=None):
+        """once: say it only one time for this"""
+        if once is None or once not in self.said:
+            self.said.add(once)
+            self.warnings.append((line, msg))
 
     def emit(self, text, line=None):
         self.lines.append((self.ind, text, line if line is not None else self.cur))
@@ -197,6 +207,12 @@ class Compiler:
                 elif bare(g.type) != bare(ty):
                     self.err(f"'{d.text}' is {tdisp(g.type, '')} in VAR_GLOBAL, not {tdisp(ty, '')}", d.line, code="C0032")
                 continue
+            inner = ty
+            while inner[0] == "array":
+                inner = inner[3]
+            if inner[0] == "fb" and inner[1] in self.abstract and d.section != "inout":
+                self.err(f"'{self.nodes[inner[1]].text}' is ABSTRACT, so there can be no '{d.text}' of it. Use a block that extends it",
+                         d.line, code="C0040")
             kind = "global" if scope_kind == "global" else d.section
             if d.const:
                 kind = "global" if scope_kind == "global" else kind
@@ -235,7 +251,7 @@ class Compiler:
         if c == "enum":
             return str(self.enums[t[1]]["__first__"])
         if c == "fb":
-            return f"FB_{t[1]}(_rt)"
+            return f"FB_{t[1]}(_rt)" if t[1] not in self.abstract else "None"
         if c == "itf":
             return "None"
         if c == "struct":
@@ -316,7 +332,8 @@ class Compiler:
         """Code for a value that goes into an interface variable; checks that the block implements it."""
         if code == "0" and k == "int":
             return "None"
-        if ety is not None and (ety == tty or ety[0] == "fb" and tty[1] in self.fb_sigs[ety[1]].get("implements", ())):
+        if ety is not None and (ety == tty or ety[0] == "fb" and tty[1] in self.fb_sigs[ety[1]].get("implements", ())
+                                or ety[0] == "itf" and tty[1] in self.itfs[ety[1]]["all"]):
             return code
         if ety is not None or k != "unk":
             self.err(f"'{tdisp(ety, k)}' does not implement interface '{self.itfs[tty[1]]['text']}'", line, code="C0032")
@@ -328,12 +345,14 @@ class Compiler:
         if n.k == "var":
             fb = self.scope.fb
             if fb and self.lookup(n.name) is None and n.name in self.fb_sigs[fb].get(table, {}):
-                return "self", self.fb_sigs[fb][table][n.name]
+                return "self", self.reachable(self.fb_sigs[fb][table][n.name], n)
             return None
         if n.k != "member" or (n.obj.k == "var" and n.obj.name in self.enums and not self.lookup(n.obj.name)):
             return None
         errors = len(self.errors)
         code, _, ty, _ = self.designator(n.obj)
+        if n.obj.k == "self" and n.obj.base and ty is not None:
+            code = f"super(FB_{self.scope.fb}, self)"
         if ty is None or ty[0] not in ("fb", "itf"):
             del self.errors[errors:]            # reported by the ordinary lookup that follows
             return None
@@ -342,9 +361,23 @@ class Compiler:
         if entry is None:
             del self.errors[errors:]
             return None
-        if entry["access"] in ("PRIVATE", "PROTECTED") and ty[1] != self.scope.fb:
-            self.err(f"'{entry['text']}' is {entry['access']} in '{sig['text']}'", n.line, n.col, "C0040")
+        self.reachable(entry, n)
+        if entry["abstract"] and code.startswith("super("):
+            self.err(f"'{entry['text']}' is ABSTRACT in '{sig['text']}' and has no code there", n.line, n.col, "C0040")
         return (f"_itf({code}, {getattr(n.obj, 'text', 'interface')!r})" if ty[0] == "itf" else code), entry
+
+    def reachable(self, entry, n):
+        """Checks PRIVATE (only this block) and PROTECTED (also the blocks that extend it)."""
+        owner, here, access = entry["owner"], self.scope.fb, entry["access"]
+        if access == "PRIVATE" and here != owner or access == "PROTECTED" and not (self.extends(here, owner) or self.extends(owner, here)):
+            self.err(f"'{entry['text']}' is {access} in '{self.nodes[owner].text}'", n.line, n.col, "C0040")
+        return entry
+
+    def extends(self, name, base):
+        """Is the function block name the same as base, or built on it?"""
+        while name is not None and name != base:
+            name = self.fb_sigs.get(name, {}).get("base")
+        return name is not None
 
     def property_read(self, n):
         hit = self.member_owner(n, "props")
@@ -395,6 +428,13 @@ class Compiler:
         prop = self.property_read(n)
         if prop:
             return prop
+        if n.k == "self":
+            fb = self.scope.fb
+            base = self.fb_sigs[fb]["base"] if fb else None
+            if fb is None or n.base and base is None:
+                self.err(f"{n.text} exists only in a FUNCTION_BLOCK" + (" that EXTENDS another one" if n.base else ""), n.line, n.col, "C0018")
+                return "0", "unk", None, None
+            return "self", "obj", ("fb", base if n.base else fb), None
         if n.k == "var":
             sym = self.lookup(n.name)
             if sym:
@@ -438,6 +478,12 @@ class Compiler:
                          f"function block, program or structure)", n.line, n.col, "C0040")
                 return "0", "unk", None, None
             sig = self.fb_sigs[ty[1]]
+            if o.k == "self" and n.name in sig["syms"]:              # THIS^.x is also a variable inside the block
+                sym = sig["syms"][n.name]
+                if o.base and self.fb_sigs[self.scope.fb]["syms"].get(n.name) is not sym:
+                    self.err(f"'{n.text}' is a VAR_TEMP of '{sig['text']}'. It cannot be used here, because this block has its own '{n.text}'",
+                             n.line, n.col, "C0018")
+                return f"self.{sym.py}", tkind(sym.type), sym.type, sym
             name = sig.get("alias", {}).get(n.name, n.name)
             m = sig["members"].get(name)
             if m is None or (sig["kind"] == "FUNCTION_BLOCK" and name not in sig["public"]):
@@ -476,7 +522,7 @@ class Compiler:
         """A variable that a call writes to -> (code before the call, code, kind, type, write(value) -> code).
 
         Array indices are calculated once, before the call, so that the value goes back where it came from."""
-        if n.k not in ("var", "member", "index"):
+        if n.k not in ("var", "member", "index", "self"):
             self.err(f"{what} needs a variable, not a value", n.line, code="C0032")
             return [], "0", "unk", None, lambda v: v
         keep, self.captured = self.captured, []
@@ -484,6 +530,7 @@ class Compiler:
         before, self.captured = self.captured, keep
         if ty is not None and (base.const if base is not None else re.fullmatch(r"-?\d+", code)):
             self.err(f"{what} needs a variable that can be written, not '{getattr(n, 'text', 'this')}'", n.line, code="C0032")
+        self.no_input(base, n.line)
 
         def write(value):
             if ty is None:
@@ -498,6 +545,14 @@ class Compiler:
                 return f"setattr({owner}, {attr!r}, {value})"
             return f"({code} := {value})"
         return before, code, kind, ty, write
+
+    def no_input(self, sym, line):
+        """An input belongs to the caller or to the machine: warn if the program writes to it."""
+        if sym is None or sym.type[0] in ("fb", "itf") or sym.name == self.scope.setter:
+            return
+        if sym.kind == "input" or sym.addr and sym.addr.startswith("%I"):
+            self.warn(f"The input '{sym.text}' is overwritten here. Copy it into a variable of your own first and change only the copy",
+                      line, once=(self.scope.owner, sym.name))
 
     # ── expressions ──────────────────────────────────────────────────────
     def expr(self, n):
@@ -517,7 +572,7 @@ class Compiler:
             return str(n.val), DATES[n.type], ("prim", n.type)
         if k == "typed":
             return self.typed(n)
-        if k in ("var", "member", "index"):
+        if k in ("var", "member", "index", "self"):
             c, kind, ty, _ = self.designator(n)
             return c, kind, ty
         if k == "call":
@@ -640,7 +695,13 @@ class Compiler:
             self.err(f"'{c.text}' is a function block/program: call it as a statement and read its outputs "
                      f"(e.g. inst(IN := x); y := inst.Q;)", n.line, getattr(c, "col", 0), "C0040")
             return "0", "unk", None
-        long = name.replace("DATE_AND_TIME", "DT").replace("TIME_OF_DAY", "TOD")
+        long = name.replace("DATE_AND_TIME", "DT").replace("TIME_OF_DAY", "TOD").replace("WSTRING", "STRING")
+        m = re.fullmatch(r"TIME_TO_(US|MS|S)", long)
+        if m and len(n.args) == 1:                                                  # not in the standard, but common
+            c, k, ty = self.expr(n.args[0][1])
+            self.check_assign(("prim", "TIME"), k, ty, n.line)
+            return {"US": (f"({c} * 1000)", "int", ("prim", "LINT")), "MS": (c, "int", ("prim", "LINT")),
+                    "S": (f"({c} / 1000)", "real", ("prim", "LREAL"))}[m[1]]
         m = re.fullmatch(r"([A-Z]+)(_BCD)?_TO_(BCD_)?([A-Z]+)", long)
         if m and (m[2] or m[3]) and {m[1], m[4]} <= set(PRIM_INT) | {"BCD"}:         # WORD_BCD_TO_UINT, UINT_TO_BCD_WORD
             return self.bcd_call(n, m[1], m[4], to=bool(m[3]))
@@ -810,7 +871,7 @@ class Compiler:
     def argument(self, tty, code, k, ety, line):
         if tty[0] == "itf":
             return self.to_interface(tty, code, k, ety, line)
-        if tty[0] == "fb" and ety != tty and k != "unk" and ety is not None:
+        if tty[0] == "fb" and ety is not None and k != "unk" and not (ety[0] == "fb" and self.extends(ety[1], tty[1])):
             self.err(f"Expected a variable of type {tty[1]}, not {tdisp(ety, k)}", line, code="C0032")
         self.check_assign(tty, k, ety, line)
         return code
@@ -839,6 +900,7 @@ class Compiler:
             self.err(f"Cannot write to constant '{base.text}'", s.line, code="C0032")
         if tty is not None and tty[0] == "fb":
             self.err("Cannot assign to a function block instance", s.line, code="C0032")
+        self.no_input(base, s.line)
         ec, ek, ety = self.expr(s.expr)
         self.check_assign(tty, ek, ety, s.line)
         if tty is not None and tty[0] in ("array", "struct"):
@@ -888,6 +950,7 @@ class Compiler:
             self.err(f"FOR loop variable must be an integer, not {tdisp(vty, vk)}", s.line)
         if base is not None and base.const:
             self.err(f"Cannot use constant '{base.text}' as FOR variable", s.line)
+        self.no_input(base, s.line)
         a, ak, _ = self.expr(s.start)
         b, bk, _ = self.expr(s.end)
         st = self.expr(s.step)[0] if s.step is not None else "1"
@@ -943,6 +1006,18 @@ class Compiler:
         if self.member_owner(c, "methods"):
             self.emit(self.call_expr(Node("call", s.line, callee=c, args=s.args))[0])
             return
+        if c.k == "self":
+            fb = self.designator(c)[2]
+            if fb is None:
+                return
+            if c.base:                               # the code of the block that this one extends
+                if s.args:
+                    self.err("SUPER^() takes no inputs, because both blocks have the same variables", s.line, c.col, "C0032")
+                self.emit(f"self._code_{fb[1]}()")
+                return
+            if self.scope.kind == "fb":
+                self.err("A function block cannot call itself", s.line, c.col, "C0040")
+                return
         if c.k == "member" and self.designator(c.obj)[2] is not None and self.designator(c.obj)[2][0] == "itf":
             itf = self.itfs[self.designator(c.obj)[2][1]]
             self.err(f"Interface '{itf['text']}' has no method '{c.text}'", s.line, c.col, "C0040")
@@ -990,6 +1065,7 @@ class Compiler:
                 tc, tk, tty, base = self.designator(e)
                 if base is not None and base.const:
                     self.err(f"'{base.text}' cannot receive an output with '=>'", s.line, code="C0032")
+                self.no_input(base, s.line)
                 mty = sig["members"][an]
                 self.check_assign(tty, tkind(mty), mty, s.line)
                 if tty is not None and tty[0] in ("array", "struct"):
@@ -1035,7 +1111,7 @@ class Compiler:
         public = {s.name for s in syms.values() if s.kind in ("input", "output", "inout")}
         required = {s.name for s in syms.values() if s.kind == "inout"}
         return dict(kind=pou.kind, text=pou.text, inputs=ins, outputs=outs, members=members, public=public,
-                    required=required, inouts=required)
+                    required=required, inouts=required, syms=syms, base=None)
 
     @staticmethod
     def std_type(t):
@@ -1045,7 +1121,7 @@ class Compiler:
             return ("array", None, None, ("prim", "LREAL"))      # any length
         return ("fb", t) if t in STD_FBS else ("enum", t)
 
-    def add_members(self, sig, members, taken=()):
+    def add_members(self, sig, members, taken=(), owner=None):
         """Resolve the methods and properties of an interface or function block into its signature."""
         sig["methods"], sig["props"] = {}, {}
         seen = set(taken)
@@ -1053,16 +1129,17 @@ class Compiler:
             if m.name in seen:
                 self.err(f"Duplicate identifier '{m.text}'", m.line, code="C0021")
             seen.add(m.name)
+            how = dict(access=m.access, owner=owner, abstract=m.abstract, final=m.final, override=m.override, line=m.line)
             if m.k == "property":
                 m.rtype = self.resolve_type(m.type, m.line)
-                sig["props"][m.name] = dict(name=m.name, text=m.text, access=m.access, type=m.rtype,
-                                            get=m.get is not None, set=m.set is not None)
+                sig["props"][m.name] = dict(name=m.name, text=m.text, type=m.rtype, get=m.get is not None,
+                                            set=m.set is not None, **how)
                 for part in filter(None, (m.get, m.set)):
                     part.syms = self.member_syms(part.decls, m, m.rtype)
             else:
                 rt = self.resolve_type(m.ret, m.line) if m.ret else None
                 m.syms = self.member_syms(m.decls, m, rt)
-                sig["methods"][m.name] = dict(name=m.name, text=m.text, access=m.access, ret=rt, **self.pins(m.syms))
+                sig["methods"][m.name] = dict(name=m.name, text=m.text, ret=rt, **self.pins(m.syms), **how)
 
     @staticmethod
     def pins(syms):
@@ -1082,19 +1159,95 @@ class Compiler:
             syms[m.name] = Sym(m.name, value_type, "ret", line=m.line, text=m.text)
         return syms
 
+    # ── inheritance ──────────────────────────────────────────────────────
+    def bases_first(self, nodes, bases_of, what):
+        """The nodes in an order in which everything that is extended comes before what extends it."""
+        names, done, out = {n.name: n for n in nodes}, set(), []
+
+        def visit(n, path):
+            if n.name in done:
+                return
+            for ref in list(bases_of(n)):
+                if ref.u in path + [n.name]:
+                    self.err(f"'{n.text}' extends itself", n.line, code="C0045")
+                    bases_of(n).remove(ref)
+                elif ref.u in names:
+                    visit(names[ref.u], path + [n.name])
+                else:
+                    self.err(f"Cannot extend '{ref.text}': there is no {what} with this name" + (
+                        " (a ready-made block cannot be extended; declare it as a variable instead)" if ref.u in STD_FBS else ""),
+                        ref.line, ref.col, "C0040")
+                    bases_of(n).remove(ref)
+            done.add(n.name)
+            out.append(n)
+        for n in nodes:
+            visit(n, [])
+        return out
+
+    @staticmethod
+    def shape(m):
+        """What a caller sees of a method or property"""
+        if "type" in m:
+            return bare(m["type"])
+        return bare(m["ret"]), [(a.name, bare(a.type), a.kind) for a in m["params"] + m["outs"]]
+
+    def inherit_interfaces(self, i, itf):
+        itf["all"] = {i.name}
+        for ref in i.bases:
+            other = self.itfs[ref.u]
+            itf["all"] |= other["all"]
+            for table in ("methods", "props"):
+                for name, m in other[table].items():
+                    if name in itf["methods"] or name in itf["props"]:
+                        if self.shape(itf[table].get(name, {"type": None})) != self.shape(m):
+                            self.err(f"'{m['text']}' is in '{i.text}' and in '{ref.text}', but not the same", i.line, code="C0021")
+                        continue
+                    itf[table][name] = m
+
+    def inherit(self, p, sig, own):
+        """Add what the block p takes over from its base to its signature. own: the variables that p declares itself."""
+        base = p.base and self.fb_sigs[p.base.u]
+        for m in [*sig["methods"].values(), *sig["props"].values()]:
+            if m["abstract"] and not p.abstract:
+                self.err(f"'{p.text}' has the ABSTRACT member '{m['text']}', so it must be ABSTRACT as well", m["line"], code="C0040")
+            if m["override"] and not (base and (m["name"] in base["methods"] or m["name"] in base["props"])):
+                self.err(f"There is nothing to OVERRIDE for '{m['text']}'", m["line"], code="C0040")
+        if not base:
+            return
+        if self.nodes[p.base.u].final:
+            self.err(f"'{base['text']}' is FINAL and cannot be extended", p.base.line, p.base.col, "C0040")
+        sig["base"] = p.base.u
+        sig["implements"] += base["implements"]
+        for table, other in (("methods", "props"), ("props", "methods")):
+            for name, old in base[table].items():
+                new = sig[table].get(name)
+                if name in own or name in sig[other]:
+                    self.err(f"'{old['text']}' already exists in '{base['text']}'", (own.get(name) or p).line, code="C0021")
+                elif new is None:
+                    sig[table][name] = old
+                    if old["abstract"] and not p.abstract:
+                        self.err(f"'{p.text}' must have its own '{old['text']}', because it is ABSTRACT in '{base['text']}'", p.line, code="C0040")
+                elif old["final"] or old["access"] == "PRIVATE":
+                    self.err(f"'{old['text']}' is {'FINAL' if old['final'] else 'PRIVATE'} in '{base['text']}' and cannot be replaced", new["line"], code="C0040")
+                elif self.shape(new) != self.shape(old) or new["access"] != old["access"]:
+                    self.err(f"'{old['text']}' differs from the one in '{base['text']}' (it needs the same inputs, types and access)", new["line"], code="C0040")
+                elif table == "props":
+                    new["get"], new["set"] = new["get"] or old["get"], new["set"] or old["set"]
+
     def check_implements(self, p, sig):
+        names = [ref.u for ref in p.implements if ref.u in self.itfs]
         for ref in p.implements:
-            itf = self.itfs.get(ref.u)
-            if itf is None:
+            if ref.u not in self.itfs:
                 self.err(f"Unknown interface '{ref.text}'", ref.line, ref.col, "C0040")
-                continue
-            sig["implements"].append(ref.u)
+        if sig["base"] in self.abstract:                 # what the base left open
+            names += [n for n in sig["implements"] if n not in names]
+        sig["implements"] = list(dict.fromkeys(x for n in sig["implements"] + names for x in self.itfs[n]["all"]))
+        for itf in (self.itfs[n] for n in names if not p.abstract):
             for m in itf["methods"].values():
                 own = sig["methods"].get(m["name"])
-                shape = lambda x: (bare(x["ret"]), [(a.name, bare(a.type), a.kind) for a in x["params"] + x["outs"]])
                 if own is None:
                     self.err(f"'{p.text}' must implement method '{m['text']}' of '{itf['text']}'", p.line, code="C0040")
-                elif shape(own) != shape(m) or own["access"] != "PUBLIC":
+                elif self.shape(own) != self.shape(m) or own["access"] != "PUBLIC":
                     self.err(f"Method '{m['text']}' differs from interface '{itf['text']}' (it needs the same inputs, "
                              f"types and return type, and must be PUBLIC)", p.line, code="C0040")
             for m in itf["props"].values():
@@ -1149,6 +1302,10 @@ class Compiler:
             seen.add(p.name)
             if p.kind == "FUNCTION_BLOCK":
                 self.fb_names.add(p.name)
+                self.nodes[p.name] = p
+                if p.abstract:
+                    self.abstract.add(p.name)
+                p.bases = [p.base] if p.base else []
             elif p.kind == "PROGRAM":
                 self.prog_names.append(p.name)
         for i in u["interfaces"]:
@@ -1156,6 +1313,13 @@ class Compiler:
                     i.name in self.types:
                 self.err(f"Duplicate type name '{i.text}'", i.line, code="C0021")
             self.itfs[i.name] = dict(text=i.text)
+        u["interfaces"] = self.bases_first(u["interfaces"], lambda i: i.bases, "INTERFACE")
+        blocks = self.bases_first([p for p in u["pous"] if p.kind == "FUNCTION_BLOCK"], lambda p: p.bases, "FUNCTION_BLOCK")
+        u["pous"] = blocks + [p for p in u["pous"] if p.kind != "FUNCTION_BLOCK"]
+        for p in blocks:
+            p.base = p.bases[0] if p.bases else None
+            if p.base:
+                self.is_base.add(p.base.u)
         # std FB signatures
         for n, sg in STD_FBS.items():
             ins = [(a.upper(), self.std_type(t)) for a, t in sg["inputs"]]
@@ -1170,6 +1334,7 @@ class Compiler:
         self.global_syms = self.make_syms(u["globals"], "global")
         for i in u["interfaces"]:
             self.add_members(self.itfs[i.name], i.members)
+            self.inherit_interfaces(i, self.itfs[i.name])
         for p in u["pous"]:
             syms = self.make_syms(p.decls, "pou")
             if p.kind == "FUNCTION":
@@ -1177,10 +1342,28 @@ class Compiler:
                 syms[p.name] = Sym(p.name, rt, "ret", line=p.line, text=p.text)
                 self.funcs[p.name] = dict(name=p.name, text=p.text, ret=rt, **self.pins(syms))
             else:
+                own = syms
+                if p.kind == "FUNCTION_BLOCK" and p.base:
+                    inherited = self.nodes[p.base.u].syms
+                    for s in own.values():
+                        if s.name in inherited and not inherited[s.name].temp:      # a VAR_TEMP gives way to the new variable
+                            self.err(f"'{s.text}' already exists in '{self.nodes[p.base.u].text}', which '{p.text}' extends", s.line, code="C0021")
+                        elif s.name in self.fb_sigs[p.base.u]["methods"] or s.name in self.fb_sigs[p.base.u]["props"]:
+                            pass                             # reported by inherit()
+                    syms = inherited | own
+                if p.name in self.is_base:                   # a block that extends this one may use the same name for its own
+                    for s in own.values():
+                        if s.temp:
+                            s.py = f"{pyname(s.name)}__{p.name.lower()}"
                 sig = self.fb_sigs[p.name] = self.build_sig(p, syms)
                 sig["implements"] = []
-                self.add_members(sig, p.members, syms)
+                self.add_members(sig, p.members, syms, p.name)
+                if p.kind == "FUNCTION_BLOCK":
+                    self.inherit(p, sig, own)
                 self.check_implements(p, sig)
+                if sig["base"] and not p.body and self.nodes[sig["base"]].body:
+                    self.warn(f"'{p.text}' has no code of its own, so a call of it does nothing. Write SUPER^(); to run the code of "
+                              f"'{self.fb_sigs[sig['base']]['text']}'", p.line)
             p.syms = syms
         mains = [p for p in u["pous"] if p.kind == "PROGRAM"]
         if not mains:
@@ -1210,7 +1393,7 @@ class Compiler:
         code = "\n".join("    " * i + t for i, t, _ in self.lines) + "\n"
         line_map = {n + 1: ln for n, (_, _, ln) in enumerate(self.lines)}
         return dict(code=code, line_map=line_map, main=self.main, programs=self.prog_names,
-                    pous=u["pous"], globals=self.global_syms)
+                    pous=u["pous"], globals=self.global_syms, warnings=sorted(self.warnings))
 
     def resolve_structs(self):
         for name, st in self.structs.items():
@@ -1283,8 +1466,10 @@ class Compiler:
         self.scope = Scope("fb" if is_fb else "prog", p.name, syms, fb=p.name if is_fb else None)
         cls = ("PRG_" if p.kind == "PROGRAM" else "FB_") + p.name
         sig = self.fb_sigs[p.name]
-        self.emit(f"class {cls}(_FB):")
+        self.emit(f"class {cls}({'FB_' + sig['base'] if sig['base'] else '_FB'}):")
         with self.indent():
+            if sig["base"] or p.name in self.is_base:
+                self.emit(f"_alias = {({pyname(s.name): s.py for s in syms.values() if s.py != pyname(s.name)})!r}")
             self.emit(f"_inputs = {tuple(pyname(n) for n, _ in sig['inputs'])!r}")
             self.emit(f"_outputs = {tuple(pyname(n) for n, _ in sig['outputs'])!r}")
             self.emit(f"_types = {({s.py: tstr(s.type) for s in syms.values()})!r}")
@@ -1293,6 +1478,12 @@ class Compiler:
             self.emit("def __init__(self, _rt):")
             with self.indent():
                 self.emit("self._rt = _rt")
+                base = sig["base"]
+                while base:                                  # some are not in syms, because this block has its own of that name
+                    for s in self.nodes[base].syms.values():
+                        if s.temp:
+                            self.emit(f"self.{s.py} = {self.init_code(s)}", s.line)
+                    base = self.fb_sigs[base]["base"]
                 for s in syms.values():
                     self.cur = s.line
                     if s.addr and p.kind != "PROGRAM":
@@ -1304,6 +1495,8 @@ class Compiler:
                         self.emit(f"self._last_{s.py} = False")
             self.gen_body(p, syms)
             for m in p.members:
+                if m.abstract:
+                    continue
                 if m.k == "method":
                     self.gen_callable(m, f"m_{m.name.lower()}", m.name if m.ret else None, p)
                     continue
@@ -1325,14 +1518,19 @@ class Compiler:
     def gen_body(self, p, syms):
         """_body runs in every call. What belongs to the declaration comes first, then the code of the user."""
         en, edges = self.enable(syms), [s for s in syms.values() if s.edge]
-        temps = [s for s in syms.values() if s.temp]
+        is_base = p.name in self.is_base             # then SUPER^() must be able to run the code alone
+
+        def start_temps():
+            for s in syms.values():
+                if s.temp:
+                    self.cur = s.line
+                    self.emit(f"self.{s.py} = {self.init_code(s)}")
+            self.cur = p.line
         self.cur = p.line
         self.emit("def _body(self):")
         with self.indent():
-            for s in temps:
-                self.cur = s.line
-                self.emit(f"self.{s.py} = {self.init_code(s)}")
-            self.cur = p.line
+            if not is_base:
+                start_temps()
             if en:
                 self.emit(f"self.{en[1].py} = self.{en[0].py}")
                 self.emit(f"if not self.{en[0].py}: return")
@@ -1340,12 +1538,15 @@ class Compiler:
                 level = f"_e{i}" if s.edge == "R_EDGE" else f"(not _e{i})"
                 self.emit(f"_e{i} = self.{s.py}")
                 self.emit(f"self.{s.py}, self._last_{s.py} = {level} and not self._last_{s.py}, {level}")
-            if edges:
-                self.emit("self._code()")
+            if edges or is_base:
+                self.emit(f"self._code_{p.name}()")
                 for i, s in enumerate(edges):
                     self.emit(f"self.{s.py} = _e{i}")
-        if edges:
-            self.emit("def _code(self):")
+        if edges or is_base:
+            self.emit(f"def _code_{p.name}(self):")
+        if is_base:
+            with self.indent():
+                start_temps()
         self.block(p.body)
 
     def gen_function(self, p):
@@ -1356,6 +1557,8 @@ class Compiler:
         syms = p.syms
         self.cur = p.line
         self.scope = Scope("func", ret_name, syms, fb=fb.name if fb else None, outer=fb.syms if fb else None)
+        self.scope.owner = f"{fb.name}.{pyname_}" if fb else p.name
+        self.scope.setter = pyname_[4:].upper() if fb and pyname_.startswith("set_") else None
         ret = syms[ret_name] if ret_name else None
         pins = self.pins(syms)
         result = self.coerce(ret.py, tkind(ret.type), ret.type) if ret else ""
