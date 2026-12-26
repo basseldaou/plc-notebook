@@ -18,6 +18,34 @@ It also works on a phone. To keep a copy, download the single file
 [docs/plc-notebook-demo.html](docs/plc-notebook-demo.html) and open it with a double click. It needs an internet
 connection to load Python for the browser.
 
+## Contents
+
+- [Install](#install)
+- [What a cell can contain](#what-a-cell-can-contain)
+- [Live panel](#live-panel)
+- [Dashboard](#dashboard)
+- [Templates](#templates)
+- [Statements](#statements)
+- [Library](#library)
+- [Recipes](#recipes)
+- [Interfaces, properties and methods](#interfaces-properties-and-methods)
+- [Motion control](#motion-control)
+- [Network](#network)
+  - [PROFINET](#profinet)
+  - [EtherCAT](#ethercat)
+  - [CANopen](#canopen)
+  - [Modbus TCP](#modbus-tcp)
+  - [Rules for all networks](#rules-for-all-networks)
+  - [Telegram viewer](#telegram-viewer)
+  - [What is real and what is simulated](#what-is-real-and-what-is-simulated)
+- [Signal viewer](#signal-viewer)
+- [Configuration](#configuration)
+- [Rules in the examples](#rules-in-the-examples)
+- [Behaviour](#behaviour)
+- [Limits](#limits)
+- [Tests](#tests)
+- [Licence and notices](#licence-and-notices)
+
 ## Install
 
 Run this in the folder that contains `pyproject.toml`:
